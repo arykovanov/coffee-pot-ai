@@ -89,19 +89,13 @@ static esp_err_t GetContentLength(httpd_req_t* req, size_t* contentLength)
   return ESP_OK;
 }
 
-static esp_err_t SendBody(httpd_req_t* req, const uint8_t* data, size_t dataSize)
-{
-  if (req == nullptr || (data == nullptr && dataSize != 0))
-    return ESP_ERR_INVALID_ARG;
-
-  if (dataSize > static_cast<size_t>(std::numeric_limits<ssize_t>::max()))
-    return ESP_ERR_INVALID_SIZE;
-
-  return httpd_resp_send(req, reinterpret_cast<const char*>(data), static_cast<ssize_t>(dataSize));
-}
-
 namespace Ryk
 {
+  esp_err_t Request::SetHeader(const char* header, const char* value)
+  {
+    return httpd_resp_set_hdr(RawRequest, header, value);
+  }
+
   esp_err_t Request::ReceiveJson(nlohmann::json& body)
   {
     body = nullptr;
@@ -156,6 +150,15 @@ namespace Ryk
   esp_err_t Request::SendText(const char* body)
   {
     return httpd_resp_send(RawRequest, body, HTTPD_RESP_USE_STRLEN);
+  }
+
+  esp_err_t Request::SendBinary(const char* type, const uint8_t* body, size_t size)
+  {
+    esp_err_t err = ESP_OK;
+    err = httpd_resp_set_type(RawRequest, type);
+    ESP_RETURN_ON_ERROR(err, TAG, "Failed to set response type.");
+
+    return httpd_resp_send(RawRequest, reinterpret_cast<const char*>(body), size);
   }
 
   esp_err_t Request::SendError(httpd_err_code_t error, const char* body)

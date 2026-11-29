@@ -21,6 +21,8 @@ namespace Ryk
   class Request
   {
   public:
+    esp_err_t SetHeader(const char* header, const char* value);
+
     // Require application/json (case-insensitive, parameters allowed), then
     // read up to 16 KiB and parse any JSON value; output is null on failure.
     // Missing/wrong Content-Type or invalid JSON returns ESP_ERR_INVALID_ARG;
@@ -31,6 +33,7 @@ namespace Ryk
     esp_err_t ReceiveBody(std::string& buf, size_t mazSize);
 
     esp_err_t SendText(const char* body);
+    esp_err_t SendBinary(const char* type, const uint8_t* body, size_t size);
 
     // Send an HTTP error response and return its transmission result.
     // A null text body selects ESP-IDF's default message for the error.

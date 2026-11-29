@@ -2,6 +2,7 @@
 #include "ryk_http_server.h"
 #include "ryk_network.h"
 #include "ryk_passive_buzzer.h"
+#include "ryk_camera.h"
 
 #include <esp_check.h>
 #include <esp_heap_caps.h>
@@ -27,11 +28,42 @@ public:
 static Ryk::Model model;
 static NVSHolder nvs;
 Ryk::PassiveBuzzer buzzer(GPIO_NUM_1);
+Ryk::CamOV7670 Camera;
 
 static esp_err_t HelloHandler(Ryk::Request& req)
 {
   return req.SendText("Hello");
 }
+
+static esp_err_t GetCameraFrame(Ryk::Request& req)
+{
+    // ESP_LOGI(TAG, "Read frame from camera");
+  esp_err_t err = ESP_OK;
+  uint8_t* jpeg = nullptr;
+  size_t jpegLen = 0;
+  err = Camera.GetJpeg(&jpeg, &jpegLen);
+  // ESP_LOGI(TAG, "Image len: %zu", jpegLen);
+
+  if (err != ESP_OK)
+  {
+    ESP_LOGI(TAG, "Error 500 = FAILED TO READ IMAGE");
+    err = req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read image");
+  }
+  else
+  {
+    // ESP_LOGI(TAG, "Send image to HTTP client");
+    err = req.SendBinary("image/jpeg", jpeg, jpegLen);
+  }
+
+  if (jpeg != nullptr)
+  {
+    // ESP_LOGI(TAG, "Free JPEG buffer memory");
+    free(jpeg);
+  }
+
+  return err;
+}
+
 
 static esp_err_t SetBuzzerConfig(Ryk::Request& req)
 {
@@ -103,16 +135,32 @@ void app_main(void)
   err = nvs.Init();
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "%i - Failed to init NVS", err);
 
-  err = model.Init();
-  ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to init model");
+  // err = model.Init();
+  // ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to init model");
+
+  ESP_LOGI(TAG, "Initializing camera");
+  for (unsigned i = 0; i < 50; ++i)
+  {
+    err = Camera.Init();
+    if (err == ESP_OK)
+      break;
+
+    ESP_LOGI(TAG, "Retrying camera init in 1 second...");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+
+  ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to init camera");
+
 
   err = Ryk::StartNetwork();
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to start network");
 
   Server.Start();
   Server.AddCommonHeader("Access-Control-Allow-Origin", "*");
-  Server.AddHandler(http_method::HTTP_GET, "/", HelloHandler);
+   Server.AddHandler(http_method::HTTP_GET, "/", HelloHandler);
 
   Server.AddHandler(http_method::HTTP_POST, "/buzz", BuzzerHandler);
   Server.AddHandler(http_method::HTTP_POST, "/buzz/config", SetBuzzerConfig);
+
+  Server.AddHandler(http_method::HTTP_GET, "/camera/frame", GetCameraFrame);
 }

@@ -1,15 +1,17 @@
 idf_component_register(
     SRCS
-        "ryk_main.cpp"
-        "ryk_network.cpp"
+        "ryk_camera.cpp"
         "ryk_http_server.cpp"
-        "ryk_passive_buzzer.cpp"
+        "ryk_main.cpp"
         "ryk_model.cpp"
         "ryk_model_data.cpp"
+        "ryk_network.cpp"
+        "ryk_passive_buzzer.cpp"
 
     INCLUDE_DIRS "."
 
     PRIV_REQUIRES
+        esp32-camera
         esp_http_server
         esp_timer
         esp_wifi
