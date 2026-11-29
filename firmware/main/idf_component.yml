@@ -8,3 +8,4 @@ dependencies:
   espressif/network_provisioning:
     version: 1.4.0
   johboh/nlohmann-json: =3.12.0
+  espressif/esp32-camera: '*'

@@ -38,7 +38,7 @@ namespace Ryk
     esp_err_t SendError(httpd_err_code_t error, const char* body);
     esp_err_t SendError(httpd_err_code_t error, const nlohmann::json& body);
 
-    private:
+  private:
     Request(httpd_req_t* req)
       : RawRequest(req)
     {

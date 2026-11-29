@@ -26,7 +26,7 @@ public:
 
 static Ryk::Model model;
 static NVSHolder nvs;
-Ryk::PassiveBuzzer buzzer(GPIO_NUM_4);
+Ryk::PassiveBuzzer buzzer(GPIO_NUM_1);
 
 static esp_err_t HelloHandler(Ryk::Request& req)
 {
