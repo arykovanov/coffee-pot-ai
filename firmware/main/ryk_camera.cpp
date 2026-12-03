@@ -100,21 +100,25 @@ namespace Ryk
     }
 
     // ESP_LOGI(TAG, "Converting picture to JPEG...");
-    bool converted = frame2jpg(pic, 90, jpeg, jpegLen);
-    if (!converted)
+    uint8_t* jpegBuf = nullptr;
+    size_t jpegBufLen = 0;
+    bool converted = frame2jpg(pic, 90, &jpegBuf, &jpegBufLen);
+
+    // ESP_LOGI(TAG, "Return frame for reuse.");
+    esp_camera_fb_return(pic);
+
+    if (converted)
     {
-      if (jpeg != nullptr)
-      {
-        free(*jpeg);
-        *jpeg = nullptr;
-        *jpegLen = 0;
-      }
-      ESP_LOGE(TAG, "Failed to convert picture to JPEG.");
-      return ESP_FAIL;
+      *jpeg = jpegBuf;
+      *jpegLen = jpegBufLen;
+      return ESP_OK;
     }
 
-    // ESP_LOGI(TAG, "Return picture for reuse.");
-    esp_camera_fb_return(pic);
-    return ESP_OK;
+    if (jpegBuf != nullptr)
+      free(jpegBuf);
+
+    ESP_LOGE(TAG, "Failed to convert picture to JPEG.");
+    return ESP_FAIL;
+
   }
 }
