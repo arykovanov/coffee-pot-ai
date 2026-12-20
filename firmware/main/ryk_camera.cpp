@@ -63,7 +63,7 @@ static camera_config_t camera_config = {
     .frame_size = FRAMESIZE_VGA,    //QQVGA-UXGA, For ESP32, do not use sizes above QVGA when not JPEG. The performance of the ESP32-S series has improved a lot, but JPEG mode always gives better frame rates.
 
     .jpeg_quality = 12, //0-63, for OV series camera sensors, lower number means higher quality
-    .fb_count = 1,       //When jpeg mode is used, if fb_count more than one, the driver will work in continuous mode.
+    .fb_count = 2,       //When jpeg mode is used, if fb_count more than one, the driver will work in continuous mode.
     .fb_location = CAMERA_FB_IN_PSRAM,
     .grab_mode = CAMERA_GRAB_WHEN_EMPTY,
     .jpeg_buffer_size = 0, //Set to a custom size in bytes for JPEG mode, or 0 to use the default size
@@ -71,6 +71,22 @@ static camera_config_t camera_config = {
 
 namespace Ryk
 {
+  CapturedImage::CapturedImage(camera_fb_t* data)
+    : Data(data)
+  {
+  }
+
+  CapturedImage::~CapturedImage()
+  {
+    if (Data)
+      esp_camera_fb_return(Data);
+  }
+
+  const camera_fb_t* CapturedImage::GetData() const
+  {
+    return Data;
+  }
+
   CamOV7670::~CamOV7670()
   {
     esp_camera_deinit();
@@ -86,39 +102,12 @@ namespace Ryk
     return err;
   }
 
-  esp_err_t CamOV7670::GetJpeg(uint8_t** jpeg, size_t* jpegLen)
+  CapturedImage CamOV7670::GetImage()
   {
-    if (jpeg == nullptr || jpegLen == nullptr)
-      return ESP_ERR_INVALID_ARG;
-
-    // ESP_LOGI(TAG, "Taking picture...");
     camera_fb_t *pic = esp_camera_fb_get();
     if (!pic)
-    {
       ESP_LOGI(TAG, "Failed to get picture.");
-      return ESP_FAIL;
-    }
 
-    // ESP_LOGI(TAG, "Converting picture to JPEG...");
-    uint8_t* jpegBuf = nullptr;
-    size_t jpegBufLen = 0;
-    bool converted = frame2jpg(pic, 90, &jpegBuf, &jpegBufLen);
-
-    // ESP_LOGI(TAG, "Return frame for reuse.");
-    esp_camera_fb_return(pic);
-
-    if (converted)
-    {
-      *jpeg = jpegBuf;
-      *jpegLen = jpegBufLen;
-      return ESP_OK;
-    }
-
-    if (jpegBuf != nullptr)
-      free(jpegBuf);
-
-    ESP_LOGE(TAG, "Failed to convert picture to JPEG.");
-    return ESP_FAIL;
-
+    return CapturedImage(pic);
   }
 }

@@ -4,10 +4,10 @@
 			"path": "../onnxruntime"
 		},
 		{
-			"path": "../../realtimelogic/esp-idf"
+			"path": "."
 		},
 		{
-			"path": "."
+			"path": "../coffee-pot-ai-posts"
 		}
 	],
 	"settings": {}

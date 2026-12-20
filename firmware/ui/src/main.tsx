@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { createRoot } from 'react-dom/client';
+import { cameraFrameUrl, streamFrames } from './camera.ts';
+import './styles.css';
+
+const ADDRESS_KEY = 'coffee-pot-camera-address';
+
+type CameraStatus = 'idle' | 'connecting' | 'live' | 'stopped' | 'error';
+type Connection = { url: string };
+
+function savedAddress(): string {
+  try {
+    return localStorage.getItem(ADDRESS_KEY) || '192.168.0.100';
+  } catch {
+    return '192.168.0.100';
+  }
+}
+
+function App() {
+  const [address, setAddress] = useState(savedAddress);
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [status, setStatus] = useState<CameraStatus>('idle');
+  const [error, setError] = useState('');
+  const [frames, setFrames] = useState(0);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!connection) return;
+    const controller = new AbortController();
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    setFrames(0);
+    setStatus('connecting');
+    setError('');
+
+    if (!canvas || !context) {
+      setError('This browser cannot display the camera image.');
+      setStatus('error');
+      return;
+    }
+
+    streamFrames(connection.url, controller.signal, (frame) => {
+      if (canvas.width !== frame.width || canvas.height !== frame.height) {
+        canvas.width = frame.width;
+        canvas.height = frame.height;
+      }
+      context.drawImage(frame, 0, 0);
+      setFrames((count) => count + 1);
+      setStatus('live');
+    }).catch((cause: unknown) => {
+      if (controller.signal.aborted) return;
+      setError(cause instanceof TypeError
+        ? 'Cannot reach the camera. Check the board address and network connection.'
+        : cause instanceof Error ? cause.message : 'Could not load the camera image.');
+      setStatus('error');
+    });
+
+    return () => controller.abort();
+  }, [connection]);
+
+  function connect(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    try {
+      const url = cameraFrameUrl(address);
+      setConnection({ url });
+      try {
+        localStorage.setItem(ADDRESS_KEY, address.trim());
+      } catch {
+        // Storage may be disabled; the camera can still run without it.
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Enter a valid board address.');
+    }
+  }
+
+  function stop() {
+    setConnection(null);
+    setStatus('stopped');
+    setError('');
+  }
+
+  const running = status === 'connecting' || status === 'live';
+  const statusLabel = {
+    idle: 'Not connected', connecting: 'Connecting…', live: 'Live',
+    stopped: 'Stopped', error: 'Disconnected',
+  }[status];
+
+  return (
+    <main className="app">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Coffee Pot</p>
+          <h1>Camera view</h1>
+          <p className="intro">A live look at your ESP32 camera.</p>
+        </div>
+        <div className={`status-badge ${status}`} role="status">
+          <span className="status-dot" />{statusLabel}
+        </div>
+      </header>
+      <form className="connection-panel" onSubmit={connect}>
+        <label htmlFor="board-address">ESP32 IP address</label>
+        <div className="connection-controls">
+          <input id="board-address" name="board-address" type="text"
+            value={address} onChange={(event) => setAddress(event.target.value)}
+            placeholder="192.168.0.100" autoComplete="off" autoCapitalize="none"
+            spellCheck={false} required aria-describedby={error ? 'camera-error' : undefined} />
+          <button type="submit">{running ? 'Reconnect' : 'Start camera'}</button>
+          <button className="secondary" type="button" onClick={stop} disabled={!running}>Stop</button>
+        </div>
+        {error && <p id="camera-error" className="error" role="alert">{error}</p>}
+      </form>
+      <section className="viewer" aria-label="Camera preview">
+        <div className="viewer-header">
+          <span>Camera preview</span>
+          <span className="frame-count">{frames.toLocaleString()} frames</span>
+        </div>
+        <div className="image-area">
+          <canvas ref={canvasRef} hidden={frames === 0} role="img" aria-label="Live ESP32 camera image" />
+          {frames === 0 && (
+            <div className="empty-state">
+              <svg width="48" height="48" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <path d="M16 12L19 7H29L32 12H39A4 4 0 0143 16V36A4 4 0 0139 40H9A4 4 0 015 36V16A4 4 0 019 12H16Z" stroke="currentColor" strokeWidth="2" />
+                <circle cx="24" cy="26" r="8" stroke="currentColor" strokeWidth="2" />
+              </svg>
+              <h2>{status === 'connecting' ? 'Waiting for the camera' : 'Your camera will appear here'}</h2>
+              <p>{status === 'connecting' ? 'Loading the first frame…' : 'Enter your board’s IP address and start the camera.'}</p>
+            </div>
+          )}
+        </div>
+      </section>
+      <footer>ESP32-S3 <span aria-hidden="true">·</span> OV7670</footer>
+    </main>
+  );
+}
+
+const root = document.getElementById('root');
+if (!root) throw new Error('The application root element is missing.');
+createRoot(root).render(<App />);

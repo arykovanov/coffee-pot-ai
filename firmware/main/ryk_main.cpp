@@ -9,6 +9,8 @@
 #include <esp_timer.h>
 #include <nvs_flash.h>
 
+#include <cstdio>
+
 static const char* TAG = "Ryk";
 
 class NVSHolder
@@ -37,30 +39,29 @@ static esp_err_t HelloHandler(Ryk::Request& req)
 
 static esp_err_t GetCameraFrame(Ryk::Request& req)
 {
-    // ESP_LOGI(TAG, "Read frame from camera");
-  esp_err_t err = ESP_OK;
-  uint8_t* jpeg = nullptr;
-  size_t jpegLen = 0;
-  err = Camera.GetJpeg(&jpeg, &jpegLen);
-  // ESP_LOGI(TAG, "Image len: %zu", jpegLen);
+  Ryk::CapturedImage img= Camera.GetImage();
 
-  if (err != ESP_OK)
+  esp_err_t err = ESP_OK;
+  const camera_fb_t* pic = img.GetData();
+  if (pic == nullptr)
   {
     ESP_LOGI(TAG, "Error 500 = FAILED TO READ IMAGE");
-    err = req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read image");
-  }
-  else
-  {
-    // ESP_LOGI(TAG, "Send image to HTTP client");
-    err = req.SendBinary("image/jpeg", jpeg, jpegLen);
+    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read image");
   }
 
-  if (jpeg != nullptr)
+  if (pic->format != PIXFORMAT_RGB565)
   {
-    // ESP_LOGI(TAG, "Free JPEG buffer memory");
-    free(jpeg);
+    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Unsupported camera pixel format");
   }
 
+  char contentType[112];
+  const int length = std::snprintf(contentType, sizeof(contentType),
+      "image/x.rgb565; width=%zu; height=%zu; byte-order=big-endian", pic->width, pic->height);
+  if (length < 0 || static_cast<size_t>(length) >= sizeof(contentType))
+    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid camera metadata");
+
+  ESP_LOGI(TAG, "Send image to HTTP client");
+  err = req.SendBinary(contentType, pic->buf, pic->len);
   return err;
 }
 
