@@ -1,6 +1,6 @@
 import { parseRgb565ContentType, rgb565ToRgba } from './rgb565.ts';
 
-export function cameraFrameUrl(address: string): string {
+function boardUrl(address: string, path: string): string {
   const value = address.trim();
   if (!value) throw new Error('Enter the ESP32 IP address.');
   let url: URL;
@@ -12,7 +12,18 @@ export function cameraFrameUrl(address: string): string {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Use an HTTP or HTTPS board address without a username or password.');
   }
-  return new URL('/camera/frame', url.origin).href;
+  return new URL(path, url.origin).href;
+}
+
+export function cameraFrameUrl(address: string): string {
+  return boardUrl(address, '/camera/frame');
+}
+
+export async function setLed(address: string, on: boolean): Promise<void> {
+  const response = await fetch(boardUrl(address, on ? '/led/on' : '/led/off'), {
+    method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error(`LED returned HTTP ${response.status}.`);
 }
 
 export async function decodeCameraFrame(response: Response, signal?: AbortSignal): Promise<ImageBitmap> {

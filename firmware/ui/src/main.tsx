@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { cameraFrameUrl, streamFrames } from './camera.ts';
+import { cameraFrameUrl, setLed, streamFrames } from './camera.ts';
 import './styles.css';
 
 const ADDRESS_KEY = 'coffee-pot-camera-address';
@@ -15,6 +15,43 @@ function savedAddress(): string {
   } catch {
     return '192.168.0.100';
   }
+}
+
+function LedSwitch({ address }: { address: string }) {
+  // The firmware turns the LED on at boot. These commands provide no state readback.
+  const [on, setOn] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+
+  async function toggle(next: boolean) {
+    setPending(true);
+    setError('');
+    setOn(next);
+    try {
+      await setLed(address, next);
+    } catch (cause) {
+      if (cause instanceof TypeError || (cause instanceof DOMException && cause.name === 'TimeoutError')) {
+        // The board may have applied the command before the response was lost.
+        setError('The board did not confirm the LED change.');
+      } else {
+        setOn(!next);
+        setError(cause instanceof Error ? cause.message : 'Could not change the LED.');
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <>
+      <label className="led-switch">
+        LED
+        <input type="checkbox" role="switch" checked={on} disabled={pending || !address.trim()}
+          onChange={(event) => toggle(event.target.checked)} />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
 }
 
 function App() {
@@ -108,6 +145,7 @@ function App() {
           <button type="submit">{running ? 'Reconnect' : 'Start camera'}</button>
           <button className="secondary" type="button" onClick={stop} disabled={!running}>Stop</button>
         </div>
+        <LedSwitch key={address.trim()} address={address} />
         {error && <p id="camera-error" className="error" role="alert">{error}</p>}
       </form>
       <section className="viewer" aria-label="Camera preview">

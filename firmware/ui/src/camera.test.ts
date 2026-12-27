@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { cameraFrameUrl, decodeCameraFrame, streamFrames } from './camera.ts';
+import { cameraFrameUrl, decodeCameraFrame, setLed, streamFrames } from './camera.ts';
 
 function mockDecoder(t: TestContext, decode: (source: ImageBitmapSource) => Promise<ImageBitmap>): void {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
@@ -26,6 +26,29 @@ test('board addresses resolve to the camera endpoint', () => {
   for (const value of ['', 'http://', 'bad address', 'ftp://camera.local', 'http://user:pass@camera.local']) {
     assert.throws(() => cameraFrameUrl(value));
   }
+});
+
+test('LED commands send empty POSTs to the selected board', async (t) => {
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    urls.push(url);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.body, undefined);
+    assert.ok(options.signal instanceof AbortSignal);
+    return new Response(null, { status: 204 });
+  });
+  await setLed(' 192.168.0.100:8081 ', true);
+  await setLed('https://board.local/path', false);
+  assert.deepEqual(urls, ['http://192.168.0.100:8081/led/on', 'https://board.local/led/off']);
+});
+
+test('LED commands reject invalid addresses and report HTTP failures', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  await assert.rejects(setLed('bad address', true), /valid IP address/);
+  assert.equal(request.mock.callCount(), 0);
+  await assert.rejects(setLed('board.local', false), /HTTP 503/);
+  assert.equal(request.mock.callCount(), 1);
 });
 
 test('each frame is displayed and released before the next request; stopping cancels it', async (t) => {

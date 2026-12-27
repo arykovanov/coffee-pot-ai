@@ -3,6 +3,7 @@
 #include "ryk_network.h"
 #include "ryk_passive_buzzer.h"
 #include "ryk_camera.h"
+#include "ryk_led.h"
 
 #include <esp_check.h>
 #include <esp_heap_caps.h>
@@ -29,7 +30,8 @@ public:
 
 static Ryk::Model model;
 static NVSHolder nvs;
-Ryk::PassiveBuzzer buzzer(GPIO_NUM_1);
+Ryk::Led HighlightLED(GPIO_NUM_1);
+Ryk::PassiveBuzzer Buzzer(GPIO_NUM_2);
 Ryk::CamOV7670 Camera;
 
 static esp_err_t HelloHandler(Ryk::Request& req)
@@ -65,6 +67,91 @@ static esp_err_t GetCameraFrame(Ryk::Request& req)
   return err;
 }
 
+static esp_err_t TurnLedOn(Ryk::Request& req)
+{
+  esp_err_t err = HighlightLED.On();
+  if (err != ESP_OK)
+  {
+    req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+    return ESP_OK;
+  }
+
+  return req.SendText("");
+}
+
+static esp_err_t TurnLedOff(Ryk::Request& req)
+{
+  esp_err_t err = HighlightLED.Off();
+  if (err != ESP_OK)
+  {
+    req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+    return ESP_OK;
+  }
+  return req.SendText("");
+}
+
+static esp_err_t GetLedConfig(Ryk::Request& req)
+{
+  nlohmann::json config;
+  config["on"] = HighlightLED.Enabled();
+  config["pin"] = HighlightLED.GetPin();
+
+  esp_err_t err = req.SendJson(config);
+  if (err != ESP_OK)
+  {
+    ESP_LOGE(TAG, "Failed to send LED config");
+    err = req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Internal Error");
+  }
+
+  req.SendText("");
+
+  return err;
+}
+
+static esp_err_t SetLedConfig(Ryk::Request& req)
+{
+  nlohmann::json config;
+  esp_err_t err = req.ReceiveJson(config);
+  if (err != ESP_OK)
+  {
+    req.SendError(httpd_err_code_t::HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_OK;
+  }
+
+  auto pinIt = config.find("pin");
+  if (pinIt == config.end() || !pinIt->is_number_unsigned())
+  {
+    req.SendError(httpd_err_code_t::HTTPD_400_BAD_REQUEST, "Invalid Pin");
+    return ESP_OK;
+  }
+  gpio_num_t pin = static_cast<gpio_num_t>(*pinIt);
+  if (pin > GPIO_NUM_MAX)
+  {
+    req.SendError(httpd_err_code_t::HTTPD_400_BAD_REQUEST, "Invalid Pin");
+    return ESP_OK;
+  }
+
+  auto onIt = config.find("on");
+  if (onIt == config.end() || !onIt->is_boolean())
+  {
+    req.SendError(httpd_err_code_t::HTTPD_400_BAD_REQUEST, "Invalid 'On' field");
+    return ESP_OK;
+  }
+  if (static_cast<bool>(*onIt))
+    err = HighlightLED.On();
+  else
+    err = HighlightLED.Off();
+
+  if (err != ESP_OK)
+  {
+    req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to change LED state");
+    return ESP_OK;
+  }
+
+  req.SendText("");
+
+  return ESP_OK;
+}
 
 static esp_err_t SetBuzzerConfig(Ryk::Request& req)
 {
@@ -90,7 +177,7 @@ static esp_err_t SetBuzzerConfig(Ryk::Request& req)
     return ESP_OK;
   }
 
-  buzzer.SetPin(pin);
+  Buzzer.SetPin(pin);
 
   req.SendText( "");
 
@@ -100,7 +187,7 @@ static esp_err_t SetBuzzerConfig(Ryk::Request& req)
 static esp_err_t BuzzerHandler(Ryk::Request& req)
 {
   ESP_LOGI(TAG, "BUZZZZZZZZZZZZ");
-  buzzer.PlayMelody();
+  Buzzer.PlayMelody();
   req.SendText("");
   return ESP_OK;
 }
@@ -136,6 +223,10 @@ void app_main(void)
   err = nvs.Init();
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "%i - Failed to init NVS", err);
 
+
+  if (const esp_err_t err = HighlightLED.On())
+    ESP_LOGE(TAG, "Failed to turn LED on: %s", esp_err_to_name(err));
+
   // err = model.Init();
   // ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to init model");
 
@@ -158,10 +249,15 @@ void app_main(void)
 
   Server.Start();
   Server.AddCommonHeader("Access-Control-Allow-Origin", "*");
-   Server.AddHandler(http_method::HTTP_GET, "/", HelloHandler);
+  Server.AddHandler(http_method::HTTP_GET, "/", HelloHandler);
 
   Server.AddHandler(http_method::HTTP_POST, "/buzz", BuzzerHandler);
   Server.AddHandler(http_method::HTTP_POST, "/buzz/config", SetBuzzerConfig);
 
   Server.AddHandler(http_method::HTTP_GET, "/camera/frame", GetCameraFrame);
+
+  Server.AddHandler(http_method::HTTP_GET, "/led/config", GetLedConfig);
+  Server.AddHandler(http_method::HTTP_POST, "/led/config", SetLedConfig);
+  Server.AddHandler(http_method::HTTP_POST, "/led/on", TurnLedOn);
+  Server.AddHandler(http_method::HTTP_POST, "/led/off", TurnLedOff);
 }
