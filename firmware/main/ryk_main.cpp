@@ -244,7 +244,7 @@ void app_main(void)
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to init camera");
 
 
-  err = Ryk::StartNetwork();
+  err = Ryk::StartNetwork("coffee-pot");
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to start network");
 
   Server.Start();

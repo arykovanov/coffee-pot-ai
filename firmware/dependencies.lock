@@ -54,6 +54,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 2.1.0
+  espressif/mdns:
+    component_hash: 29c9a54a0ac5bc47ef6bc6fad0e25562e93e4daba858a9742b7a8e3c3077503f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.16.1
   espressif/network_provisioning:
     component_hash: ac8dc8e10dd26b0307697049f6358caa1d17696db2e23903512098b7ad86f848
     dependencies:
@@ -86,9 +96,10 @@ direct_dependencies:
 - espressif/esp-nn
 - espressif/esp-tflite-micro
 - espressif/esp32-camera
+- espressif/mdns
 - espressif/network_provisioning
 - idf
 - johboh/nlohmann-json
-manifest_hash: 41f8b392ede7525af37cf85917d96c98c86a943654f5ee2a2b0f72873decad38
+manifest_hash: aa3688555486c0e604689b55bf345ca072d5ba2fe32a5c4751b86f8c040014aa
 target: esp32s3
 version: 3.0.0

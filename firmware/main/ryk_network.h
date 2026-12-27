@@ -9,5 +9,5 @@ namespace Ryk
   // and Espressif BLE provisioning application:
   //   * https://play.google.com/store/apps/details?id=com.espressif.provble
 
-  esp_err_t StartNetwork();
+  esp_err_t StartNetwork(const char* hostname);
 }

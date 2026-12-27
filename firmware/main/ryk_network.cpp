@@ -7,10 +7,31 @@
 #include <esp_netif.h>
 #include <esp_eth.h>
 
+#include <mdns.h>
 #include <network_provisioning/scheme_ble.h>
 #include <network_provisioning/manager.h>
 
 static const char* TAG = "Wifi";
+
+esp_err_t InitializeMdns(const char* hostname)
+{
+  esp_err_t err = mdns_init();
+  ESP_RETURN_ON_ERROR(err, TAG, "Failed to init MDNS");
+
+  err = mdns_hostname_set(hostname);
+  ESP_RETURN_ON_ERROR(err, TAG, "Failed to set MDNS hostname");
+  mdns_instance_name_set("Coffee POT alarm");
+
+    //structure with TXT records
+    mdns_txt_item_t serviceTxtData[3] = {
+        {"board", "esp32"},
+    };
+
+  err = mdns_service_add(nullptr, "_http", "_tcp", 80, serviceTxtData, 1);
+  ESP_RETURN_ON_ERROR(err, TAG, "Failed to add MDNS service 'http'");
+
+  return ESP_OK;
+}
 
 static void OnEvent(void* arg, esp_event_base_t base, int32_t id, void* data)
 {
@@ -146,7 +167,7 @@ esp_err_t StartEthernet()
   return err;
 }
 
-esp_err_t Ryk::StartNetwork()
+esp_err_t Ryk::StartNetwork(const char* hostname)
 {
   esp_err_t err = ESP_OK;
 
@@ -166,9 +187,11 @@ esp_err_t Ryk::StartNetwork()
   }
   else
   {
+    ESP_RETURN_ON_ERROR(InitializeMdns(hostname), TAG, "Failed to start MDNS");
     ESP_LOGI(TAG, "Running on real ESP32 board. Start WiFi");
     err = ConnectToWifi();
     ESP_RETURN_ON_ERROR(err, TAG, "Failed to connect to WiFi");
   }
+
   return ESP_OK;
 }
