@@ -1,4 +1,5 @@
 #include "ryk_passive_buzzer.h"
+#include "Qemu.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -58,7 +59,7 @@ namespace Ryk
     std::lock_guard lock(InitMutex);
     Deinit();
     Pin = pin;
-    return Init();
+    return IsInQemu() ? ESP_OK : Init();
   }
 
   void PassiveBuzzer::Deinit()
@@ -136,6 +137,10 @@ namespace Ryk
   {
     if (!IsValidTone(frequencyHz, durationMs))
       return ESP_ERR_INVALID_ARG;
+
+    // QEMU lacks the LEDC clock selector. Reading it in ledc_set_freq aborts.
+    if (IsInQemu())
+      return ESP_OK;
 
     esp_err_t err = Init();
     if (err != ESP_OK)

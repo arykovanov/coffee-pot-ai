@@ -55,15 +55,32 @@ For debugging, run `idf.py qemu --gdb monitor`, then `idf.py gdb` from
 `firmware` in another ESP-IDF terminal. The optional `run_qemu.sh` remains
 a convenience wrapper that changes directory and invokes the same command.
 
+Once Ethernet has an IP address, `curl --max-time 5 http://127.0.0.1:8081/`
+should return `Hello`. In QEMU, the simulated OV7670 returns a 160 × 120
+RGB565 colour-bar pattern. The buzzer accepts commands without driving PWM.
+Use a physical board to verify camera capture, sound and illumination.
+
+### Test the running firmware
+
+Keep `idf.py qemu monitor` running. Once HTTP is ready, open another terminal
+at the repository root and run the REST smoke test with Python 3.10 or newer.
+
 ```bash
-curl --max-time 5 http://127.0.0.1:8081/
+python3 tests/qemu_rest.py
 ```
 
-The imported HTTP root returns `Hello`. The existing demo also accepts
-inference inputs at `POST /` and model uploads at `POST /model`. These are
-prototype demo endpoints, not the planned authenticated device-control API.
-The optional `ui/` files are the original standalone HTML/JavaScript client;
-the firmware does not serve these files, and they are not a React application.
+The client connects to `127.0.0.1:8081`. If you changed `QEMU_HTTP_PORT`, set
+the same value in both terminals. It calls all nine routes, including the LED
+and buzzer controls, then checks `/` again. Every request must return HTTP 200.
+
+To run the full suite against the same instance, use the forwarded address.
+
+```bash
+COFFEE_POT_ADDRESS=127.0.0.1:8081 pytest -q
+```
+
+Both commands leave QEMU running. Without `COFFEE_POT_ADDRESS`, pytest skips
+the device checks. The LED and buzzer smoke test only runs on loopback.
 
 ## QEMU startup compatibility
 
@@ -76,16 +93,17 @@ The same image chooses QEMU Ethernet or physical-board Wi-Fi at runtime:
 - `bootloader_components/qemu_startup` supplies `bootloader_after_init`.
   In QEMU only, it disables SPI1 CS1 before bootloader flash writes, avoiding
   access to the uninitialised octal PSRAM model.
-- `main/PatchQemu.cmake` builds a local copy of the SDK ADC source with a
-  runtime guard around startup calibration, which QEMU does not support.
-  Physical hardware keeps normal calibration. The SDK checkout is unchanged.
-  The patch fails configuration if its expected constructor no longer matches;
-  review it when changing SDK versions.
+- `main/PatchQemu.cmake` builds local copies of `adc_common.c` and `rtc_clk.c`.
+  Only QEMU skips ADC and BBPLL calibration. ESP-IDF 6.1.1 can request the
+  BBPLL clock during USB Serial/JTAG startup, before `app_main()`. QEMU 9.2.2
+  never sets the calibration completion bit, so the emulated path records the
+  requested frequency and returns. Physical hardware runs both calibrations.
+  The SDK checkout stays unchanged. CMake stops if a patch no longer matches.
 
-QEMU verifies emulated boot/network/application behaviour. Physical Wi-Fi,
-board memory, and peripheral operation still require tests on the real board.
+Physical Wi-Fi, board memory, and peripheral operation still require tests
+on the real board.
 
-## Import validation
+## Import validation (before camera integration)
 
 Validated with ESP-IDF 6.1 and Espressif QEMU 9.2.2
 (`esp_develop_9.2.2_20260417`): full build, retained bootloader hook, 8 MB

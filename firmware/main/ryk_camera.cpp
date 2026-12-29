@@ -1,4 +1,5 @@
 #include "ryk_camera.h"
+#include "Qemu.h"
 
 #include <esp_camera.h>
 #include <esp_check.h>
@@ -97,18 +98,21 @@ namespace Ryk
   {
     const auto* frame = static_cast<const camera_fb_t*>(Frame.get());
     if (!frame)
-      return {};
+      return BorrowedData;
     return {frame->buf, frame->len};
   }
 
   CameraOV7670::~CameraOV7670()
   {
-    if (Config.Sensor)
+    if (Config.Sensor && !QemuFrame)
       esp_camera_deinit();
   }
 
   esp_err_t CameraOV7670::Init()
   {
+    if (IsInQemu())
+      return InitQemu();
+
     ESP_RETURN_ON_ERROR(esp_camera_init(&camera_config), TAG, "Failed to initialize camera");
     const esp_err_t err = ReadCameraConfig(Config);
     if (err != ESP_OK)
@@ -121,6 +125,9 @@ namespace Ryk
 
   CapturedImage CameraOV7670::GetImage()
   {
+    if (QemuFrame)
+      return GetQemuImage();
+
     if (!Config.Sensor)
       return {};
 

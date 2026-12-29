@@ -27,6 +27,13 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           source "$IDF_PATH/export.sh"
           idf.py build
+      - name: Run tests against one QEMU instance
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python -m pip install -r requirements.txt
+          python scripts/with_qemu.py pytest -q
       - name: Check for viewer changes
         id: viewer
         if: github.ref == 'refs/heads/main'

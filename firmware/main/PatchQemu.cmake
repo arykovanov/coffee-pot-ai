@@ -1,28 +1,37 @@
-# Skip unsupported ADC startup calibration only when QEMU is detected.
-# Compile a build copy so real hardware retains normal calibration.
-idf_component_get_property(adc_dir esp_adc COMPONENT_DIR)
-idf_component_get_property(adc_lib esp_adc COMPONENT_LIB)
-set(original "${adc_dir}/adc_common.c")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
-file(READ "${original}" code)
+# Keep the SDK untouched and retain the original filenames for IDF's linker mappings.
+function(patch_qemu_source component source before after)
+    idf_component_get_property(dir ${component} COMPONENT_DIR)
+    idf_component_get_property(lib ${component} COMPONENT_LIB)
+    set(original "${dir}/${source}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+    file(READ "${original}" code)
+    string(FIND "${code}" "${before}" at)
+    get_target_property(sources ${lib} SOURCES)
+    if(at LESS 0 OR NOT (source IN_LIST sources OR original IN_LIST sources))
+        message(FATAL_ERROR "${component}/${source} changed; review PatchQemu.cmake")
+    endif()
+
+    string(REPLACE "${before}" "${after}" code "${code}")
+    get_filename_component(filename "${source}" NAME)
+    set(patched "${CMAKE_CURRENT_BINARY_DIR}/qemu/${filename}")
+    file(WRITE "${patched}" "#include \"Qemu.h\"\n${code}")
+    list(REMOVE_ITEM sources "${source}" "${original}")
+    set_property(TARGET ${lib} PROPERTY SOURCES "${sources}")
+    target_sources(${lib} PRIVATE "${patched}")
+    target_include_directories(${lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+endfunction()
+
 set(constructor [=[static __attribute__((constructor)) void adc_hw_calibration(void)
 {]=])
-string(FIND "${code}" "${constructor}" at)
-if(at LESS 0)
-    message(FATAL_ERROR "ADC startup changed; review PatchQemu.cmake")
-endif()
-string(REPLACE "${constructor}" "${constructor}
+patch_qemu_source(esp_adc adc_common.c "${constructor}" "${constructor}
     if (IsInQemu()) {
         return;
-    }" code "${code}")
-string(REPLACE [=[#include "sdkconfig.h"]=]
-    [=[#include "sdkconfig.h"
-#include "Qemu.h"]=] code "${code}")
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qemu")
-set(patched "${CMAKE_CURRENT_BINARY_DIR}/qemu/adc_common.c")
-file(WRITE "${patched}" "${code}")
-get_target_property(sources ${adc_lib} SOURCES)
-list(REMOVE_ITEM sources "adc_common.c" "${original}")
-set_property(TARGET ${adc_lib} PROPERTY SOURCES "${sources}")
-target_sources(${adc_lib} PRIVATE "${patched}")
-target_include_directories(${adc_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+    }")
+
+# QEMU never sets BBPLL_CAL_DONE. Keep IDF's frequency tracking without waiting for it.
+set(calibration "clk_ll_bbpll_calibration_start();")
+patch_qemu_source(esp_hw_support "port/${IDF_TARGET}/rtc_clk.c" "${calibration}" "if (IsInQemu()) {
+        s_cur_pll_freq = pll_freq;
+        return;
+    }
+    ${calibration}")

@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "ryk_camera.cpp"
+        "camera_qemu.cpp"
         "ryk_http_server.cpp"
         "ryk_led.cpp"
         "ryk_main.cpp"
