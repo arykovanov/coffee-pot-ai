@@ -23,10 +23,11 @@ access, use the [local development server](#run-locally).
 ### Publish the viewer
 
 In the repository, select **Settings → Pages → Build and deployment → Source →
-GitHub Actions**. The [Pages workflow](../../.github/workflows/pages.yml) runs
-on pushes to `main` that change `firmware/ui/` or the workflow itself. To publish
-manually, select **Actions → Deploy camera viewer to GitHub Pages → Run workflow**
-and choose `main`.
+GitHub Actions**. On pushes to `main` that change `firmware/ui/` or
+[`pages.yml`](../../.github/workflows/pages.yml), the viewer is published only
+after the [firmware build](../../.github/workflows/firmware.yml) succeeds for
+the same commit. To publish manually, select **Actions → Build ESP32-S3 firmware
+→ Run workflow** and choose `main`.
 
 The workflow runs the tests, builds with the base path reported by Pages
 (`/coffee-pot-ai/` for the default project URL), and publishes only `dist/`.

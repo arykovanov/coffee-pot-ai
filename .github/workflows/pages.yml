@@ -1,12 +1,7 @@
 name: Deploy camera viewer to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'firmware/ui/**'
-      - '.github/workflows/pages.yml'
-  workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: github-pages
