@@ -125,32 +125,37 @@ function App() {
 
   return (
     <main className="app">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Coffee Pot</p>
+      <aside className="settings" aria-label="Camera controls">
+        <header>
+          <p className="eyebrow">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 3v2m5-2v2m5-2v2M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6V9Zm14 1h2a3 3 0 0 1 0 6h-2" />
+            </svg>
+            Coffee Pot
+          </p>
           <h1>Camera view</h1>
-          <p className="intro">A live look at your ESP32 camera.</p>
-        </div>
-        <div className={`status-badge ${status}`} role="status">
-          <span className="status-dot" />{statusLabel}
-        </div>
-      </header>
-      <form className="connection-panel" onSubmit={connect}>
-        <label htmlFor="board-address">ESP32 address</label>
-        <div className="connection-controls">
+        </header>
+        <form className="connection-panel" onSubmit={connect}>
+          <label htmlFor="board-address">ESP32 address</label>
           <input id="board-address" name="board-address" type="text"
             value={address} onChange={(event) => setAddress(event.target.value)}
             placeholder={DEFAULT_BOARD_ADDRESS} autoComplete="off" autoCapitalize="none"
             spellCheck={false} required aria-describedby={error ? 'camera-error' : undefined} />
-          <button type="submit">{running ? 'Reconnect' : 'Start camera'}</button>
-          <button className="secondary" type="button" onClick={stop} disabled={!running}>Stop</button>
-        </div>
-        <LedSwitch key={address.trim()} address={address} />
-        {error && <p id="camera-error" className="error" role="alert">{error}</p>}
-      </form>
+          <div className="connection-controls">
+            <button type="submit">{running ? 'Reconnect' : 'Start camera'}</button>
+            <button className="secondary" type="button" onClick={stop} disabled={!running}>Stop</button>
+          </div>
+          {error && <p id="camera-error" className="error" role="alert">{error}</p>}
+          <LedSwitch key={address.trim()} address={address} />
+        </form>
+        <footer>ESP32-S3 <span aria-hidden="true">·</span> OV7670</footer>
+      </aside>
       <section className="viewer" aria-label="Camera preview">
         <div className="viewer-header">
-          <span>Camera preview</span>
+          <div className={`status-badge ${status}`} role="status">
+            <span className="status-dot" />{statusLabel}
+          </div>
           <span className="frame-count">{frames.toLocaleString()} frames</span>
         </div>
         <div className="image-area">
@@ -167,7 +172,6 @@ function App() {
           )}
         </div>
       </section>
-      <footer>ESP32-S3 <span aria-hidden="true">·</span> OV7670</footer>
     </main>
   );
 }
