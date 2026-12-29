@@ -7,7 +7,7 @@ are retained. Host training code and sample datasets are not imported.
 
 ## Build and flash
 
-Use ESP-IDF **6.1.0**, targeting ESP32-S3. Managed component versions are pinned
+Use ESP-IDF **6.1.1**, targeting ESP32-S3. Managed component versions are pinned
 in `main/idf_component.yml` and resolved in `dependencies.lock`. Application
 sources compile as C++20. The configuration selects 16 MB flash and 8 MB octal
 PSRAM; confirm these settings against the physical module before flashing.
