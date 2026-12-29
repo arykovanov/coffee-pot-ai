@@ -7,6 +7,31 @@ The viewer supports the firmware's raw RGB565 response and browser-decodable
 images such as JPEG. RGB565 is expanded to RGBA in the browser; no JPEG encoding
 is required on the ESP32.
 
+## GitHub Pages
+
+After deployment, open the [camera viewer](https://arykovanov.github.io/coffee-pot-ai/)
+from a device on the board's network. Select **Start camera** and allow local
+network access if prompted. The viewer defaults to `coffee-pot.local` and
+remembers the last address you used. If the hostname does not resolve, enter
+the board's private IP address. The browser requests frames and sends LED
+commands directly to the board. Keep the unauthenticated HTTP API on a trusted
+local network.
+
+Some browsers block HTTP requests from an HTTPS page. If the browser blocks
+access, use the [local development server](#run-locally).
+
+### Publish the viewer
+
+In the repository, select **Settings → Pages → Build and deployment → Source →
+GitHub Actions**. The [Pages workflow](../../.github/workflows/pages.yml) runs
+on pushes to `main` that change `firmware/ui/` or the workflow itself. To publish
+manually, select **Actions → Deploy camera viewer to GitHub Pages → Run workflow**
+and choose `main`.
+
+The workflow runs the tests, builds with the base path reported by Pages
+(`/coffee-pot-ai/` for the default project URL), and publishes only `dist/`.
+Local builds still use `/`.
+
 ## Raw frame response
 
 The firmware describes its tightly packed, row-major RGB565 bytes with this
@@ -42,10 +67,11 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite, enter the ESP32 IP address, and select
-**Start camera**. A hostname, optional port, or full HTTP/HTTPS address also works.
-The address is remembered locally. Select **Stop** to cancel acquisition or submit
-a new address to reconnect. The last displayed frame remains visible when stopped.
+Open the local URL printed by Vite and select **Start camera**. The address
+defaults to `coffee-pot.local` unless you saved another address. An IP address,
+optional port, or full HTTP/HTTPS URL also works. Select **Stop** to cancel
+acquisition or submit a new address to reconnect. The last displayed frame
+remains visible when stopped.
 
 The next request starts immediately after the previous image has been decoded and
 drawn. There is no polling interval, intentional delay, or concurrent frame queue.
@@ -53,11 +79,8 @@ Responses bypass the browser cache; decoded image resources are released after
 each draw. A request or decoding failure stops acquisition and displays an error;
 select **Start camera** to retry.
 
-The UI and board must be reachable from the same browser. When served from a
-different origin, the board must send `Access-Control-Allow-Origin` (already
-configured in `ryk_main.cpp`). Use the local HTTP dev URL for an HTTP board;
-an HTTPS page may block HTTP camera requests. Browser local-network permission
-may also need to be granted.
+The browser must be able to reach the board. For cross-origin requests the
+board must send `Access-Control-Allow-Origin`, already configured in `ryk_main.cpp`.
 
 ## Validate and build
 

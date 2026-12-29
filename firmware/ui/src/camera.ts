@@ -1,13 +1,15 @@
 import { parseRgb565ContentType, rgb565ToRgba } from './rgb565.ts';
 
+export const DEFAULT_BOARD_ADDRESS = 'coffee-pot.local';
+
 function boardUrl(address: string, path: string): string {
   const value = address.trim();
-  if (!value) throw new Error('Enter the ESP32 IP address.');
+  if (!value) throw new Error('Enter the ESP32 hostname or IP address.');
   let url: URL;
   try {
     url = new URL(value.includes('://') ? value : `http://${value}`);
   } catch {
-    throw new Error('Enter a valid IP address or HTTP address, optionally including a port.');
+    throw new Error('Enter a valid hostname, IP address or HTTP URL, optionally including a port.');
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Use an HTTP or HTTPS board address without a username or password.');

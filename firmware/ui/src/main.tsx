@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { cameraFrameUrl, setLed, streamFrames } from './camera.ts';
+import { DEFAULT_BOARD_ADDRESS, cameraFrameUrl, setLed, streamFrames } from './camera.ts';
 import './styles.css';
 
 const ADDRESS_KEY = 'coffee-pot-camera-address';
@@ -11,9 +11,9 @@ type Connection = { url: string };
 
 function savedAddress(): string {
   try {
-    return localStorage.getItem(ADDRESS_KEY) || '192.168.0.100';
+    return localStorage.getItem(ADDRESS_KEY) || DEFAULT_BOARD_ADDRESS;
   } catch {
-    return '192.168.0.100';
+    return DEFAULT_BOARD_ADDRESS;
   }
 }
 
@@ -136,11 +136,11 @@ function App() {
         </div>
       </header>
       <form className="connection-panel" onSubmit={connect}>
-        <label htmlFor="board-address">ESP32 IP address</label>
+        <label htmlFor="board-address">ESP32 address</label>
         <div className="connection-controls">
           <input id="board-address" name="board-address" type="text"
             value={address} onChange={(event) => setAddress(event.target.value)}
-            placeholder="192.168.0.100" autoComplete="off" autoCapitalize="none"
+            placeholder={DEFAULT_BOARD_ADDRESS} autoComplete="off" autoCapitalize="none"
             spellCheck={false} required aria-describedby={error ? 'camera-error' : undefined} />
           <button type="submit">{running ? 'Reconnect' : 'Start camera'}</button>
           <button className="secondary" type="button" onClick={stop} disabled={!running}>Stop</button>
@@ -162,7 +162,7 @@ function App() {
                 <circle cx="24" cy="26" r="8" stroke="currentColor" strokeWidth="2" />
               </svg>
               <h2>{status === 'connecting' ? 'Waiting for the camera' : 'Your camera will appear here'}</h2>
-              <p>{status === 'connecting' ? 'Loading the first frame…' : 'Enter your board’s IP address and start the camera.'}</p>
+              <p>{status === 'connecting' ? 'Loading the first frame…' : 'Select Start camera to connect to your board.'}</p>
             </div>
           )}
         </div>

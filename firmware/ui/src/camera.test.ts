@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { cameraFrameUrl, decodeCameraFrame, setLed, streamFrames } from './camera.ts';
+import { DEFAULT_BOARD_ADDRESS, cameraFrameUrl, decodeCameraFrame, setLed, streamFrames } from './camera.ts';
 
 function mockDecoder(t: TestContext, decode: (source: ImageBitmapSource) => Promise<ImageBitmap>): void {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
@@ -17,6 +17,10 @@ function mockDecoder(t: TestContext, decode: (source: ImageBitmapSource) => Prom
 function frame(close: () => void): ImageBitmap {
   return { width: 320, height: 240, close };
 }
+
+test('the default address uses the ESP32 mDNS hostname', () => {
+  assert.equal(cameraFrameUrl(DEFAULT_BOARD_ADDRESS), 'http://coffee-pot.local/camera/frame');
+});
 
 test('board addresses resolve to the camera endpoint', () => {
   assert.equal(cameraFrameUrl(' 192.168.0.100 '), 'http://192.168.0.100/camera/frame');
@@ -45,7 +49,7 @@ test('LED commands send empty POSTs to the selected board', async (t) => {
 
 test('LED commands reject invalid addresses and report HTTP failures', async (t) => {
   const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
-  await assert.rejects(setLed('bad address', true), /valid IP address/);
+  await assert.rejects(setLed('bad address', true), /valid hostname/);
   assert.equal(request.mock.callCount(), 0);
   await assert.rejects(setLed('board.local', false), /HTTP 503/);
   assert.equal(request.mock.callCount(), 1);
