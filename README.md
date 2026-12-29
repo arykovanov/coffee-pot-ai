@@ -36,17 +36,52 @@ to the rear view on page 2.
 The firmware turns the LEDs on at startup. Use the **LED** switch in the
 camera viewer to turn them on or off during capture.
 
+## Read the camera configuration
+
+```sh
+curl http://coffee-pot.local/camera/config
+```
+
+`GET /camera/config` reports the detected sensor and active image layout
+without capturing a frame. A 640 × 480 camera returns the following JSON.
+
+```json
+{
+  "sensor": "OV7670",
+  "width": 640,
+  "height": 480,
+  "pixel_format": "RGB565",
+  "byte_order": "big-endian"
+}
+```
+
+To check the reported layout against a real frame, run
+`COFFEE_POT_ADDRESS=coffee-pot.local python3 -m pytest tests/test_camera_config.py`.
+
 ## Collect raw camera images
 
 Run from the repository root with Python 3.10 or newer. No extra packages are required.
 
 ```sh
-python3 scripts/collect_images.py 192.168.0.100 ~/coffee-data/session-01
+python3 scripts/collect_images.py ~/coffee-data --lighting night
+python3 scripts/collect_images.py 192.168.0.100 ~/coffee-data --lighting day --count 100
 ```
 
-The script creates the folder and requests one frame at a time from
-`GET /camera/frame`. Press Ctrl+C to stop or add `--count 100` for a fixed
-number of images. Use a separate folder for each brewing session.
+Run the script once per brew. The address defaults to `coffee-pot.local`.
+Each run creates a new folder under the supplied directory. The session ID
+is the UTC start time to the second, for example `~/coffee-data/20261227T120000Z/`.
+If the folder already exists, the script waits one second and retries once.
+
+`session.json` records the session ID, optional `--lighting` description and
+the LED state reported by `GET /led/config` at startup. This is the last
+successful GPIO setting. Later LED changes are not tracked. If the board
+cannot report its state, the script warns and records `null`.
+
+The script requests one frame at a time from `GET /camera/frame`. Press Ctrl+C
+to stop or use `--count` for a fixed number of images. On exit, `session.json`
+records the end time, frame count, status (`completed`, `stopped` or `failed`)
+and any capture error. A session still marked `recording` after the process
+has exited was interrupted before it could finish writing metadata.
 
 Each `.raw` file contains the original RGB565 bytes without a header.
 The filename records the host's UTC receive time, dimensions and byte order,

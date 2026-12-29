@@ -7,10 +7,12 @@
 #include <freertos/task.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -57,6 +59,13 @@ namespace Ryk
   class HttpServer
   {
   public:
+    struct Route
+    {
+      http_method Method;
+      const char* Path;
+      esp_err_t (*Handler)(Request&);
+    };
+
     HttpServer() = default;
     ~HttpServer();
 
@@ -76,6 +85,9 @@ namespace Ryk
 
     esp_err_t AddHandler(http_method method, const char* path, HttpHandler&& handler);
 
+    // Stops at the first error. Previously registered routes remain active until Stop().
+    esp_err_t AddRoutes(std::span<const Route> routes);
+
     esp_err_t AddCommonHeader(std::string_view header, std::string_view value);
 
   private:
@@ -86,8 +98,16 @@ namespace Ryk
     esp_err_t StopWorkerTask();
 
   private:
+    struct HandlerContext
+    {
+      HttpServer* Server;
+      HttpHandler Handler;
+    };
+
     httpd_handle_t hd = nullptr;
-    std::map<std::string, HttpHandler> Handlers;
+    // ESP-IDF retains each context address until the server stops.
+    std::array<HandlerContext, 9> Handlers{};
+    size_t HandlerCount = 0;
     std::map<std::string, std::string> Headers;
     // Sequential consistency orders admission against the shutdown transition.
     std::atomic<bool> Stopping{true};

@@ -19,7 +19,9 @@ namespace Ryk
     esp_err_t SetPin(gpio_num_t);
 
   private:
+    esp_err_t SetLevel(bool on);
+
     gpio_num_t Pin;
-    bool enabled;
+    bool enabled = false;
   };
 }

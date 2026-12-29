@@ -1,13 +1,5 @@
 #include "ryk_camera.h"
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-
-#ifndef portTICK_RATE_MS
-#define portTICK_RATE_MS portTICK_PERIOD_MS
-#endif
-
-
 #include <esp_camera.h>
 #include <esp_check.h>
 
@@ -35,7 +27,7 @@ static const char* TAG = "CAMERA";
 #define CAM_PIN_D1 4
 #define CAM_PIN_RESET -1 //software reset will be performed
 
-static camera_config_t camera_config = {
+static const camera_config_t camera_config = {
     .pin_pwdn = CAM_PIN_PWDN,
     .pin_reset = CAM_PIN_RESET,
     .pin_xclk = CAM_PIN_XCLK,
@@ -66,48 +58,83 @@ static camera_config_t camera_config = {
     .fb_count = 2,       //When jpeg mode is used, if fb_count more than one, the driver will work in continuous mode.
     .fb_location = CAMERA_FB_IN_PSRAM,
     .grab_mode = CAMERA_GRAB_WHEN_EMPTY,
+    .sccb_i2c_port = 0,
     .jpeg_buffer_size = 0, //Set to a custom size in bytes for JPEG mode, or 0 to use the default size
 };
 
+static esp_err_t ReadCameraConfig(Ryk::CameraConfig& config)
+{
+  sensor_t* sensor = esp_camera_sensor_get();
+  const auto* info = sensor ? esp_camera_sensor_get_info(&sensor->id) : nullptr;
+  if (!info)
+    return ESP_ERR_INVALID_STATE;
+
+  // The driver can clamp the requested size to the sensor's maximum.
+  const auto size = sensor->status.framesize;
+  if (size != FRAMESIZE_QQVGA && size != FRAMESIZE_QVGA && size != FRAMESIZE_VGA)
+    return ESP_ERR_NOT_SUPPORTED;
+  if (sensor->pixformat != PIXFORMAT_RGB565)
+    return ESP_ERR_NOT_SUPPORTED;
+
+  config = {
+      .Sensor = info->name,
+      .Width = resolution[size].width,
+      .Height = resolution[size].height,
+      .PixelFormat = "RGB565",
+      .ByteOrder = "big-endian",
+  };
+  return ESP_OK;
+}
+
 namespace Ryk
 {
-  CapturedImage::CapturedImage(camera_fb_t* data)
-    : Data(data)
+  void CapturedImage::ReturnFrame::operator()(void* frame) const noexcept
   {
+    esp_camera_fb_return(static_cast<camera_fb_t*>(frame));
   }
 
-  CapturedImage::~CapturedImage()
+  std::span<const std::uint8_t> CapturedImage::GetData() const
   {
-    if (Data)
-      esp_camera_fb_return(Data);
+    const auto* frame = static_cast<const camera_fb_t*>(Frame.get());
+    if (!frame)
+      return {};
+    return {frame->buf, frame->len};
   }
 
-  const camera_fb_t* CapturedImage::GetData() const
+  CameraOV7670::~CameraOV7670()
   {
-    return Data;
+    if (Config.Sensor)
+      esp_camera_deinit();
   }
 
-  CamOV7670::~CamOV7670()
+  esp_err_t CameraOV7670::Init()
   {
-    esp_camera_deinit();
-  }
-
-  esp_err_t CamOV7670::Init()
-  {
-    //initialize the camera
-    esp_err_t err = esp_camera_init(&camera_config);
+    ESP_RETURN_ON_ERROR(esp_camera_init(&camera_config), TAG, "Failed to initialize camera");
+    const esp_err_t err = ReadCameraConfig(Config);
     if (err != ESP_OK)
-      ESP_LOGE(TAG, "CamOV7670 Init Failed");
-
+    {
+      ESP_LOGE(TAG, "Invalid camera configuration: %s", esp_err_to_name(err));
+      esp_camera_deinit();
+    }
     return err;
   }
 
-  CapturedImage CamOV7670::GetImage()
+  CapturedImage CameraOV7670::GetImage()
   {
-    camera_fb_t *pic = esp_camera_fb_get();
-    if (!pic)
-      ESP_LOGI(TAG, "Failed to get picture.");
+    if (!Config.Sensor)
+      return {};
 
-    return CapturedImage(pic);
+    camera_fb_t* pic = esp_camera_fb_get();
+    if (!pic)
+      return {};
+
+    CapturedImage image(pic);
+    if (!pic->buf || pic->format != PIXFORMAT_RGB565 || pic->width != Config.Width ||
+        pic->height != Config.Height || pic->len != Config.Width * Config.Height * 2)
+    {
+      ESP_LOGE(TAG, "Frame does not match the active camera configuration");
+      return {};
+    }
+    return image;
   }
 }

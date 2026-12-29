@@ -1,42 +1,56 @@
 #pragma once
 
 #include <esp_err.h>
-#include <esp_camera.h>
 
-#include <atomic>
-#include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
 
 namespace Ryk
 {
+  struct CameraConfig
+  {
+    const char* Sensor;
+    std::size_t Width;
+    std::size_t Height;
+    const char* PixelFormat;
+    const char* ByteOrder;
+  };
 
   class CapturedImage
   {
   public:
     CapturedImage() = default;
-    CapturedImage(CapturedImage&&) = default;
-    CapturedImage& operator=(CapturedImage&&) = default;
 
-    ~CapturedImage();
-
-    const camera_fb_t* GetData() const;
+    // The view is valid only while this image owns the buffer.
+    std::span<const std::uint8_t> GetData() const;
 
   private:
-    CapturedImage(camera_fb_t* data);
-    CapturedImage(const CapturedImage&) = delete;
-    CapturedImage& operator=(const CapturedImage&) = delete;
+    friend class CameraOV7670;
+    explicit CapturedImage(void* frame) : Frame(frame) {}
 
-    friend class CamOV7670;
+    struct ReturnFrame
+    {
+      void operator()(void* frame) const noexcept;
+    };
 
-  private:
-    camera_fb_t* Data = nullptr;
+    std::unique_ptr<void, ReturnFrame> Frame;
   };
 
-  class CamOV7670
+  class CameraOV7670
   {
   public:
-    ~CamOV7670();
-    esp_err_t Init(void);
+    CameraOV7670() = default;
+    ~CameraOV7670();
+    CameraOV7670(const CameraOV7670&) = delete;
+    CameraOV7670& operator=(const CameraOV7670&) = delete;
 
+    esp_err_t Init();
+    const CameraConfig& GetConfig() const { return Config; }
     CapturedImage GetImage();
+
+  private:
+    CameraConfig Config{};
   };
 }

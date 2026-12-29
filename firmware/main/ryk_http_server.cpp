@@ -10,13 +10,15 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <sstream>
 
 
 static const char* TAG = "HTTP";
 static const size_t MAX_BODY_SIZE = 16384;
-const int ASYNC_WORKER_TASK_STACK_SIZE = 2560;
+// Parsing a configuration POST uses over 4 KiB in the ESP32-S3 debug build.
+const int ASYNC_WORKER_TASK_STACK_SIZE = 6 * 1024;
 const int ASYNC_WORKER_TASK_PRIORITY = 5;
 
 namespace
@@ -144,7 +146,17 @@ namespace Ryk
 
   esp_err_t Request::SendJson(const nlohmann::json& body)
   {
-    return ESP_OK;
+    if (body.is_discarded())
+      return ESP_ERR_INVALID_ARG;
+
+    // Replace invalid UTF-8 rather than throwing in this exception-free build.
+    const std::string payload = body.dump(-1, ' ', false,
+                                         nlohmann::json::error_handler_t::replace);
+    const esp_err_t err = httpd_resp_set_type(RawRequest, HTTPD_TYPE_JSON);
+    if (err != ESP_OK)
+      return err;
+
+    return httpd_resp_send(RawRequest, payload.data(), payload.size());
   }
 
   esp_err_t Request::SendText(const char* body)
@@ -171,18 +183,11 @@ namespace Ryk
     if (body.is_discarded())
       return ESP_ERR_INVALID_ARG;
 
-    // Replace invalid UTF-8 rather than throwing in this exception-free build.
-    const std::string payload = body.dump(-1, ' ', false,
-                                         nlohmann::json::error_handler_t::replace);
-    esp_err_t err = httpd_resp_set_status(RawRequest, GetErrorStatus(error));
+    const esp_err_t err = httpd_resp_set_status(RawRequest, GetErrorStatus(error));
     if (err != ESP_OK)
       return err;
 
-    err = httpd_resp_set_type(RawRequest, HTTPD_TYPE_JSON);
-    if (err != ESP_OK)
-      return err;
-
-    return httpd_resp_send(RawRequest, payload.data(), payload.size());
+    return SendJson(body);
   }
 
   esp_err_t Request::ReceiveBody(std::string& body, size_t maxSize)
@@ -256,7 +261,8 @@ namespace Ryk
       RequestQueue = nullptr;
     }
 
-    Handlers.clear();
+    Handlers = {};
+    HandlerCount = 0;
     Headers.clear();
     return ESP_OK;
   }
@@ -291,6 +297,7 @@ namespace Ryk
 
     Stopping.store(false);
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.max_uri_handlers = Handlers.size();
     esp_err_t err = ESP_OK;
     err = httpd_start(&hd, &config);
     if (err != ESP_OK)
@@ -345,7 +352,7 @@ namespace Ryk
 
   esp_err_t HttpServer::ProcessRequestFunc(httpd_req_t* req)
   {
-    HttpServer* self = reinterpret_cast<HttpServer*>(req->user_ctx);
+    HttpServer* self = static_cast<HandlerContext*>(req->user_ctx)->Server;
 
     SubmissionGuard submission(self->ActiveSubmissions);
     if (self->Stopping.load())
@@ -384,31 +391,44 @@ namespace Ryk
   esp_err_t HttpServer::ProcessRequest(httpd_req_t* req)
   {
     Request r(req);
-    HttpHandler handler = Handlers.at(req->uri);
+    auto& context = *static_cast<HandlerContext*>(req->user_ctx);
     SetCommonHeaders(req);
-    esp_err_t err = handler(r);
-    return err;
+    return context.Handler(r);
   }
 
   esp_err_t HttpServer::AddHandler(http_method method, const char* path, HttpHandler&& handler)
   {
-    auto mapIt = Handlers.emplace(path, handler);
-    if (!mapIt.second)
-      return ESP_ERR_INVALID_ARG;
+    if (HandlerCount == Handlers.size())
+      return ESP_ERR_HTTPD_HANDLERS_FULL;
 
+    auto& context = Handlers[HandlerCount];
+    context = {this, std::move(handler)};
     const httpd_uri_t h =
     {
-      .uri = mapIt.first->first.c_str(),
+      .uri = path,
       .method = method,
       .handler = ProcessRequestFunc,
-      .user_ctx = this
+      .user_ctx = &context
     };
 
-    esp_err_t err = httpd_register_uri_handler(hd, &h);
-    if (err != ESP_OK)
-      ESP_LOGE(TAG, "Failed to register handler GET '%s'", h.uri);
+    const esp_err_t err = httpd_register_uri_handler(hd, &h);
+    if (err == ESP_OK)
+      ++HandlerCount;
+    else
+      context = {};
 
     return err;
+  }
+
+  esp_err_t HttpServer::AddRoutes(std::span<const Route> routes)
+  {
+    for (const auto& route : routes)
+    {
+      const esp_err_t err = AddHandler(route.Method, route.Path, route.Handler);
+      ESP_RETURN_ON_ERROR(err, TAG, "Failed to register %s %s (%s)",
+                          http_method_str(route.Method), route.Path, esp_err_to_name(err));
+    }
+    return ESP_OK;
   }
 
   esp_err_t HttpServer::AddCommonHeader(std::string_view header, std::string_view value)

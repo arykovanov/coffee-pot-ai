@@ -32,39 +32,41 @@ static Ryk::Model model;
 static NVSHolder nvs;
 Ryk::Led HighlightLED(GPIO_NUM_1);
 Ryk::PassiveBuzzer Buzzer(GPIO_NUM_2);
-Ryk::CamOV7670 Camera;
+Ryk::CameraOV7670 Camera;
 
 static esp_err_t HelloHandler(Ryk::Request& req)
 {
   return req.SendText("Hello");
 }
 
+static esp_err_t GetCameraConfig(Ryk::Request& req)
+{
+  const auto& camera = Camera.GetConfig();
+  nlohmann::json config;
+  config["sensor"] = camera.Sensor;
+  config["width"] = camera.Width;
+  config["height"] = camera.Height;
+  config["pixel_format"] = camera.PixelFormat;
+  config["byte_order"] = camera.ByteOrder;
+  return req.SendJson(config);
+}
+
 static esp_err_t GetCameraFrame(Ryk::Request& req)
 {
-  Ryk::CapturedImage img= Camera.GetImage();
+  const auto image = Camera.GetImage();
+  const auto data = image.GetData();
+  if (data.empty())
+    return req.SendError(HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read image");
 
-  esp_err_t err = ESP_OK;
-  const camera_fb_t* pic = img.GetData();
-  if (pic == nullptr)
-  {
-    ESP_LOGI(TAG, "Error 500 = FAILED TO READ IMAGE");
-    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read image");
-  }
-
-  if (pic->format != PIXFORMAT_RGB565)
-  {
-    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Unsupported camera pixel format");
-  }
-
+  const auto& camera = Camera.GetConfig();
   char contentType[112];
   const int length = std::snprintf(contentType, sizeof(contentType),
-      "image/x.rgb565; width=%zu; height=%zu; byte-order=big-endian", pic->width, pic->height);
+      "image/x.rgb565; width=%zu; height=%zu; byte-order=%s", camera.Width, camera.Height, camera.ByteOrder);
   if (length < 0 || static_cast<size_t>(length) >= sizeof(contentType))
-    return req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid camera metadata");
+    return req.SendError(HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid camera metadata");
 
   ESP_LOGI(TAG, "Send image to HTTP client");
-  err = req.SendBinary(contentType, pic->buf, pic->len);
-  return err;
+  return req.SendBinary(contentType, data.data(), data.size());
 }
 
 static esp_err_t TurnLedOn(Ryk::Request& req)
@@ -95,17 +97,7 @@ static esp_err_t GetLedConfig(Ryk::Request& req)
   nlohmann::json config;
   config["on"] = HighlightLED.Enabled();
   config["pin"] = HighlightLED.GetPin();
-
-  esp_err_t err = req.SendJson(config);
-  if (err != ESP_OK)
-  {
-    ESP_LOGE(TAG, "Failed to send LED config");
-    err = req.SendError(httpd_err_code_t::HTTPD_500_INTERNAL_SERVER_ERROR, "Internal Error");
-  }
-
-  req.SendText("");
-
-  return err;
+  return req.SendJson(config);
 }
 
 static esp_err_t SetLedConfig(Ryk::Request& req)
@@ -215,6 +207,18 @@ static esp_err_t PostModelFunc(Ryk::Request& req)
 
 Ryk::HttpServer Server;
 
+static constexpr Ryk::HttpServer::Route Routes[] = {
+  {HTTP_GET, "/", HelloHandler},
+  {HTTP_POST, "/buzz", BuzzerHandler},
+  {HTTP_POST, "/buzz/config", SetBuzzerConfig},
+  {HTTP_GET, "/camera/frame", GetCameraFrame},
+  {HTTP_GET, "/camera/config", GetCameraConfig},
+  {HTTP_GET, "/led/config", GetLedConfig},
+  {HTTP_POST, "/led/config", SetLedConfig},
+  {HTTP_POST, "/led/on", TurnLedOn},
+  {HTTP_POST, "/led/off", TurnLedOff},
+};
+
 extern "C"
 void app_main(void)
 {
@@ -247,17 +251,15 @@ void app_main(void)
   err = Ryk::StartNetwork("coffee-pot");
   ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to start network");
 
-  Server.Start();
-  Server.AddCommonHeader("Access-Control-Allow-Origin", "*");
-  Server.AddHandler(http_method::HTTP_GET, "/", HelloHandler);
+  err = Server.AddCommonHeader("Access-Control-Allow-Origin", "*");
+  ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to add CORS header");
 
-  Server.AddHandler(http_method::HTTP_POST, "/buzz", BuzzerHandler);
-  Server.AddHandler(http_method::HTTP_POST, "/buzz/config", SetBuzzerConfig);
+  err = Server.Start();
+  ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to start HTTP server");
 
-  Server.AddHandler(http_method::HTTP_GET, "/camera/frame", GetCameraFrame);
-
-  Server.AddHandler(http_method::HTTP_GET, "/led/config", GetLedConfig);
-  Server.AddHandler(http_method::HTTP_POST, "/led/config", SetLedConfig);
-  Server.AddHandler(http_method::HTTP_POST, "/led/on", TurnLedOn);
-  Server.AddHandler(http_method::HTTP_POST, "/led/off", TurnLedOff);
+  if (Server.AddRoutes(Routes) != ESP_OK)
+  {
+    err = Server.Stop();
+    ESP_RETURN_VOID_ON_ERROR(err, TAG, "Failed to stop HTTP server after configuration error");
+  }
 }

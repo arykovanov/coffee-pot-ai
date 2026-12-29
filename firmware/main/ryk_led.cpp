@@ -13,12 +13,20 @@ namespace Ryk
 
   esp_err_t Led::On()
   {
-    return gpio_set_level(Pin, 1);
+    return SetLevel(true);
   }
 
   esp_err_t Led::Off()
   {
-    return gpio_set_level(Pin, 0);
+    return SetLevel(false);
+  }
+
+  esp_err_t Led::SetLevel(bool on)
+  {
+    const esp_err_t err = gpio_set_level(Pin, on ? 1 : 0);
+    if (err == ESP_OK)
+      enabled = on;
+    return err;
   }
 
   bool Led::Enabled() const

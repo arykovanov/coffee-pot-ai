@@ -1,10 +1,39 @@
 """Capture unmodified RGB565 frames from the ESP32 camera."""
 
 import argparse
+import json
+import sys
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
+
+MAX_LED_CONFIG_BYTES = 512
+
+
+def utc_timestamp(*, microseconds: bool = False) -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ" if microseconds else "%Y%m%dT%H%M%SZ")
+
+
+def read_led_state(camera: HTTPConnection) -> bool | None:
+    try:
+        camera.request("GET", "/led/config")
+        with camera.getresponse() as response:
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+            payload = response.read(MAX_LED_CONFIG_BYTES + 1)
+            if len(payload) > MAX_LED_CONFIG_BYTES:
+                raise ValueError(f"LED configuration exceeds {MAX_LED_CONFIG_BYTES} bytes")
+            config = json.loads(payload)
+            if not isinstance(config, dict) or not isinstance(config.get("on"), bool):
+                raise ValueError("Expected a boolean 'on' field")
+            return config["on"]
+    except (HTTPException, OSError, ValueError) as error:
+        # Discard any unread response before requesting the first frame.
+        camera.close()
+        print(f"Warning: LED state unknown ({error})", file=sys.stderr)
+        return None
 
 
 def read_frame(response: HTTPResponse) -> tuple[str, bytes]:
@@ -42,8 +71,7 @@ def capture_frame(camera: HTTPConnection, folder: Path) -> Path:
     with camera.getresponse() as response:
         layout, data = read_frame(response)
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    path = folder / f"{timestamp}_{layout}.raw"
+    path = folder / f"{utc_timestamp(microseconds=True)}_{layout}.raw"
     output = path.open("xb")
     try:
         with output:
@@ -54,7 +82,52 @@ def capture_frame(camera: HTTPConnection, folder: Path) -> Path:
     return path
 
 
-def main() -> None:
+def write_metadata(folder: Path, metadata: dict[str, object]) -> None:
+    pending = folder / "session.json.tmp"
+    pending.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    pending.replace(folder / "session.json")
+
+
+def capture_session(address: str, root: Path, lighting: str | None, count: int | None) -> None:
+    folder = root / utc_timestamp()
+    try:
+        folder.mkdir(parents=True)
+    except FileExistsError:
+        # Two runs may start in the same second. Retry once without reusing a session.
+        time.sleep(1)
+        folder = root / utc_timestamp()
+        folder.mkdir(parents=True)
+    print(f"Session: {folder}", flush=True)
+    metadata: dict[str, object] = {
+        "session_id": folder.name,
+        "lighting": lighting,
+        "led_on_at_start": None,
+        "status": "recording",
+    }
+    saved = 0
+    try:
+        with closing(HTTPConnection(address, timeout=10)) as camera:
+            metadata["led_on_at_start"] = read_led_state(camera)
+            write_metadata(folder, metadata)
+            while count is None or saved < count:
+                path = capture_frame(camera, folder)
+                saved += 1
+                print(f"{saved}: {path}", flush=True)
+        metadata["status"] = "completed"
+    except KeyboardInterrupt:
+        metadata["status"] = "stopped"
+        print()
+    except (HTTPException, OSError, ValueError, OverflowError) as error:
+        metadata["status"] = "failed"
+        metadata["error"] = str(error)
+        raise
+    finally:
+        metadata["frames_saved"] = saved
+        metadata["ended_at_utc"] = utc_timestamp()
+        write_metadata(folder, metadata)
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "address",
@@ -62,22 +135,17 @@ def main() -> None:
         default="coffee-pot.local",
         help="ESP32 hostname or IP address, optionally including a port (default: %(default)s)",
     )
-    parser.add_argument("folder", type=Path, help="Directory for raw RGB565 images")
+    parser.add_argument("folder", type=Path, help="Parent directory for timestamped session folders")
+    parser.add_argument("--lighting", type=str.strip, help="Ambient lighting, e.g. day or night")
     parser.add_argument("--count", type=int, help="Stop after this many images (default: run until Ctrl+C)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.count is not None and args.count < 1:
         parser.error("--count must be positive")
+    if args.lighting == "":
+        parser.error("--lighting must not be empty")
 
     try:
-        args.folder.mkdir(parents=True, exist_ok=True)
-        with closing(HTTPConnection(args.address, timeout=10)) as camera:
-            saved = 0
-            while args.count is None or saved < args.count:
-                path = capture_frame(camera, args.folder)
-                saved += 1
-                print(f"{saved}: {path}", flush=True)
-    except KeyboardInterrupt:
-        print()
+        capture_session(args.address, args.folder, args.lighting, args.count)
     except (HTTPException, OSError, ValueError, OverflowError) as error:
         parser.exit(1, f"Capture failed: {error}\n")
 
