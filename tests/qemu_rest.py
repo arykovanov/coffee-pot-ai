@@ -18,6 +18,7 @@ def request(address: str, method: str, path: str, body: str | None = None) -> No
 
 def check_routes(address: str) -> None:
     request(address, "GET", "/")
+    request(address, "GET", "/device/info")
     request(address, "GET", "/camera/config")
     request(address, "GET", "/camera/frame")
     request(address, "GET", "/led/config")

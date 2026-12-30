@@ -27,8 +27,8 @@ On physical hardware, the demo uses BLE Wi-Fi provisioning via the managed
 `espressif/network_provisioning` component, replacing the SDK 5.x
 `wifi_provisioning` API. It retains the original `ARM_PREP` service name and
 demonstration provisioning parameters in `main/ryk_network.cpp`. Read the
-assigned DHCP address from the serial log. Reconnection, onboarding changes,
-and the new device API remain separate milestone tasks.
+assigned DHCP address from the serial log. `GET /device/info` reports the
+board's factory MAC address as `device_id`. QEMU uses `qemu-esp32s3`.
 
 ## Run in QEMU
 
@@ -70,7 +70,7 @@ python3 tests/qemu_rest.py
 ```
 
 The client connects to `127.0.0.1:8081`. If you changed `QEMU_HTTP_PORT`, set
-the same value in both terminals. It calls all nine routes, including the LED
+the same value in both terminals. It calls all ten routes, including the LED
 and buzzer controls, then checks `/` again. Every request must return HTTP 200.
 
 To run the full suite against the same instance, use the forwarded address.

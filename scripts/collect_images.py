@@ -1,6 +1,7 @@
 """Capture unmodified RGB565 frames from the ESP32 camera."""
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -9,31 +10,66 @@ from datetime import datetime, timezone
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
 
-MAX_LED_CONFIG_BYTES = 512
+MAX_CONFIG_BYTES = 512
+CHECKPOINT_FRAMES = 32
 
 
 def utc_timestamp(*, microseconds: bool = False) -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ" if microseconds else "%Y%m%dT%H%M%SZ")
 
 
+def read_config(camera: HTTPConnection, path: str) -> dict[str, object]:
+    camera.request("GET", path)
+    with camera.getresponse() as response:
+        if response.status != 200:
+            raise ValueError(f"{path} returned HTTP {response.status}")
+        if response.headers.get_content_type() != "application/json":
+            raise ValueError(f"Expected JSON from {path}")
+        payload = response.read(MAX_CONFIG_BYTES + 1)
+        if len(payload) > MAX_CONFIG_BYTES:
+            raise ValueError(f"{path} exceeds {MAX_CONFIG_BYTES} bytes")
+        config = json.loads(payload)
+        if not isinstance(config, dict):
+            raise ValueError(f"Expected a JSON object from {path}")
+        return config
+
+
+def read_device_id(camera: HTTPConnection) -> str | None:
+    try:
+        device_id = read_config(camera, "/device/info").get("device_id")
+        if not isinstance(device_id, str) or not device_id.strip():
+            raise ValueError("Expected a nonempty device_id")
+        return device_id
+    except (HTTPException, OSError, ValueError) as error:
+        camera.close()
+        print(f"Warning: Device ID unknown ({error})", file=sys.stderr)
+        return None
+
+
 def read_led_state(camera: HTTPConnection) -> bool | None:
     try:
-        camera.request("GET", "/led/config")
-        with camera.getresponse() as response:
-            if response.status != 200:
-                raise ValueError(f"HTTP {response.status}")
-            payload = response.read(MAX_LED_CONFIG_BYTES + 1)
-            if len(payload) > MAX_LED_CONFIG_BYTES:
-                raise ValueError(f"LED configuration exceeds {MAX_LED_CONFIG_BYTES} bytes")
-            config = json.loads(payload)
-            if not isinstance(config, dict) or not isinstance(config.get("on"), bool):
-                raise ValueError("Expected a boolean 'on' field")
-            return config["on"]
+        on = read_config(camera, "/led/config").get("on")
+        if not isinstance(on, bool):
+            raise ValueError("Expected a boolean 'on' field")
+        return on
     except (HTTPException, OSError, ValueError) as error:
         # Discard any unread response before requesting the first frame.
         camera.close()
         print(f"Warning: LED state unknown ({error})", file=sys.stderr)
         return None
+
+
+def camera_layout(config: dict[str, object]) -> str:
+    sensor = config.get("sensor")
+    if not isinstance(sensor, str) or not sensor.strip():
+        raise ValueError("Missing camera sensor")
+    width, height = config.get("width"), config.get("height")
+    if not all(type(value) is int and 1 <= value <= 4096 for value in (width, height)):
+        raise ValueError("Camera width and height must be integers between 1 and 4096")
+    order = config.get("byte_order")
+    if config.get("pixel_format") != "RGB565" or order not in ("big-endian", "little-endian"):
+        raise ValueError("Invalid camera pixel format or byte order")
+    return f"{width}x{height}_rgb565_{order}"
 
 
 def read_frame(response: HTTPResponse) -> tuple[str, bytes]:
@@ -66,25 +102,37 @@ def read_frame(response: HTTPResponse) -> tuple[str, bytes]:
     return f"{width}x{height}_rgb565_{order}", data
 
 
-def capture_frame(camera: HTTPConnection, folder: Path) -> Path:
+def capture_frame(
+    camera: HTTPConnection,
+    folder: Path,
+    *,
+    expected_layout: str | None = None,
+    files: list[dict[str, str]] | None = None,
+) -> Path:
     camera.request("GET", "/camera/frame")
     with camera.getresponse() as response:
         layout, data = read_frame(response)
+    if expected_layout is not None and layout != expected_layout:
+        raise ValueError(f"Frame layout {layout} disagrees with /camera/config ({expected_layout})")
 
     path = folder / f"{utc_timestamp(microseconds=True)}_{layout}.raw"
     output = path.open("xb")
     try:
         with output:
             output.write(data)
+        if files is not None:
+            files.append({"filename": path.name, "sha256": hashlib.sha256(data).hexdigest()})
     except (OSError, KeyboardInterrupt):
         path.unlink(missing_ok=True)
         raise
     return path
 
 
-def write_metadata(folder: Path, metadata: dict[str, object]) -> None:
+def write_metadata(folder: Path, metadata: dict[str, object], files: list[dict[str, str]]) -> None:
     pending = folder / "session.json.tmp"
-    pending.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    with pending.open("w", encoding="utf-8") as output:
+        json.dump({**metadata, "frames_saved": len(files), "files": files}, output, indent=2)
+        output.write("\n")
     pending.replace(folder / "session.json")
 
 
@@ -98,21 +146,27 @@ def capture_session(address: str, root: Path, lighting: str | None, count: int |
         folder = root / utc_timestamp()
         folder.mkdir(parents=True)
     print(f"Session: {folder}", flush=True)
+    files: list[dict[str, str]] = []
     metadata: dict[str, object] = {
         "session_id": folder.name,
         "lighting": lighting,
         "led_on_at_start": None,
         "status": "recording",
     }
-    saved = 0
     try:
         with closing(HTTPConnection(address, timeout=10)) as camera:
+            metadata["device_id"] = read_device_id(camera)
+            config = read_config(camera, "/camera/config")
+            layout = camera_layout(config)
+            metadata["camera"] = config
             metadata["led_on_at_start"] = read_led_state(camera)
-            write_metadata(folder, metadata)
-            while count is None or saved < count:
-                path = capture_frame(camera, folder)
-                saved += 1
-                print(f"{saved}: {path}", flush=True)
+            write_metadata(folder, metadata, files)
+            while count is None or len(files) < count:
+                path = capture_frame(camera, folder, expected_layout=layout, files=files)
+                # Limit rewrites of the growing file list during long recordings.
+                if len(files) % CHECKPOINT_FRAMES == 0:
+                    write_metadata(folder, metadata, files)
+                print(f"{len(files)}: {path}", flush=True)
         metadata["status"] = "completed"
     except KeyboardInterrupt:
         metadata["status"] = "stopped"
@@ -122,9 +176,8 @@ def capture_session(address: str, root: Path, lighting: str | None, count: int |
         metadata["error"] = str(error)
         raise
     finally:
-        metadata["frames_saved"] = saved
         metadata["ended_at_utc"] = utc_timestamp()
-        write_metadata(folder, metadata)
+        write_metadata(folder, metadata, files)
 
 
 def main(argv: list[str] | None = None) -> None:

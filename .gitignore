@@ -2,5 +2,5 @@
 /firmware/build*/
 /firmware/managed_components/
 /firmware/sdkconfig.old
-/firmware/__pycache__/
+/**/__pycache__/**
 /firmware/.pytest_cache/

@@ -59,6 +59,8 @@ namespace Ryk
   class HttpServer
   {
   public:
+    static constexpr size_t MaxHandlers = 10;
+
     struct Route
     {
       http_method Method;
@@ -106,7 +108,7 @@ namespace Ryk
 
     httpd_handle_t hd = nullptr;
     // ESP-IDF retains each context address until the server stops.
-    std::array<HandlerContext, 9> Handlers{};
+    std::array<HandlerContext, MaxHandlers> Handlers{};
     size_t HandlerCount = 0;
     std::map<std::string, std::string> Headers;
     // Sequential consistency orders admission against the shutdown transition.

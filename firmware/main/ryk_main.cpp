@@ -4,13 +4,16 @@
 #include "ryk_passive_buzzer.h"
 #include "ryk_camera.h"
 #include "ryk_led.h"
+#include "Qemu.h"
 
 #include <esp_check.h>
 #include <esp_heap_caps.h>
+#include <esp_mac.h>
 #include <esp_timer.h>
 #include <nvs_flash.h>
 
 #include <cstdio>
+#include <iterator>
 
 static const char* TAG = "Ryk";
 
@@ -37,6 +40,20 @@ Ryk::CameraOV7670 Camera;
 static esp_err_t HelloHandler(Ryk::Request& req)
 {
   return req.SendText("Hello");
+}
+
+static esp_err_t GetDeviceInfo(Ryk::Request& req)
+{
+  if (IsInQemu())
+    return req.SendJson({{"device_id", "qemu-esp32s3"}});
+
+  std::uint8_t mac[6];
+  if (esp_read_mac(mac, ESP_MAC_EFUSE_FACTORY) != ESP_OK)
+    return req.SendError(HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to read device ID");
+
+  char id[sizeof("00:00:00:00:00:00")];
+  std::snprintf(id, sizeof(id), MACSTR, MAC2STR(mac));
+  return req.SendJson({{"device_id", id}});
 }
 
 static esp_err_t GetCameraConfig(Ryk::Request& req)
@@ -209,6 +226,7 @@ Ryk::HttpServer Server;
 
 static constexpr Ryk::HttpServer::Route Routes[] = {
   {HTTP_GET, "/", HelloHandler},
+  {HTTP_GET, "/device/info", GetDeviceInfo},
   {HTTP_POST, "/buzz", BuzzerHandler},
   {HTTP_POST, "/buzz/config", SetBuzzerConfig},
   {HTTP_GET, "/camera/frame", GetCameraFrame},
@@ -218,6 +236,7 @@ static constexpr Ryk::HttpServer::Route Routes[] = {
   {HTTP_POST, "/led/on", TurnLedOn},
   {HTTP_POST, "/led/off", TurnLedOff},
 };
+static_assert(std::size(Routes) <= Ryk::HttpServer::MaxHandlers);
 
 extern "C"
 void app_main(void)

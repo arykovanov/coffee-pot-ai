@@ -36,11 +36,16 @@ to the rear view on page 2.
 The firmware turns the LEDs on at startup. Use the **LED** switch in the
 camera viewer to turn them on or off during capture.
 
-## Read the camera configuration
+## Read the device ID and camera configuration
 
 ```sh
+curl http://coffee-pot.local/device/info
 curl http://coffee-pot.local/camera/config
 ```
+
+`GET /device/info` returns `device_id` as a string. The ESP32-S3 uses its
+factory MAC address, which stays the same across reboots. QEMU returns
+`{"device_id":"qemu-esp32s3"}` for simulated captures.
 
 `GET /camera/config` reports the detected sensor and active image layout
 without capturing a frame. A 640 × 480 camera returns the following JSON.
@@ -72,16 +77,31 @@ Each run creates a new folder under the supplied directory. The session ID
 is the UTC start time to the second, for example `~/coffee-data/20261227T120000Z/`.
 If the folder already exists, the script waits one second and retries once.
 
-`session.json` records the session ID, optional `--lighting` description and
-the LED state reported by `GET /led/config` at startup. This is the last
-successful GPIO setting. Later LED changes are not tracked. If the board
-cannot report its state, the script warns and records `null`.
+`session.json` records the session ID, `device_id`, optional `--lighting`
+description and the full `/camera/config` response under `camera`. The collector
+requires a valid camera configuration and checks each frame against it before
+saving. The `led_on_at_start` field records the last successful GPIO setting
+reported by `GET /led/config` at startup. Later LED changes are not tracked.
+If the device ID or LED state is unavailable, the collector warns and records
+`null` for that field.
+
+The `files` array in `session.json` lists the saved frames in capture order.
+Each entry pairs a filename relative to the session folder with the SHA-256
+digest of the original raw bytes. Here is one entry from a QEMU capture.
+
+```json
+{
+  "filename": "20261230T065341.407465Z_160x120_rgb565_big-endian.raw",
+  "sha256": "564561a062e6b530f66868885826464fff8d80b655dbd28de8f6aff854a8f383"
+}
+```
 
 The script requests one frame at a time from `GET /camera/frame`. Press Ctrl+C
-to stop or use `--count` for a fixed number of images. On exit, `session.json`
-records the end time, frame count, status (`completed`, `stopped` or `failed`)
-and any capture error. A session still marked `recording` after the process
-has exited was interrupted before it could finish writing metadata.
+to stop or use `--count` for a fixed number of images. The collector updates
+`session.json` every 32 frames and on exit. The final update records the
+end time, frame count, status (`completed`, `stopped` or `failed`) and any
+capture error. If the process ends abruptly, the status can remain
+`recording` and the newest raw files may be missing from the list.
 
 Each `.raw` file contains the original RGB565 bytes without a header.
 The filename records the host's UTC receive time, dimensions and byte order,
