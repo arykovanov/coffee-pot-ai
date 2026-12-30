@@ -135,7 +135,7 @@ namespace Ryk
     if (!pic)
       return {};
 
-    CapturedImage image(pic);
+    CapturedImage image(pic, pic->timestamp.tv_sec * 1'000'000LL + pic->timestamp.tv_usec);
     if (!pic->buf || pic->format != PIXFORMAT_RGB565 || pic->width != Config.Width ||
         pic->height != Config.Height || pic->len != Config.Width * Config.Height * 2)
     {

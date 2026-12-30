@@ -111,6 +111,8 @@ def test_each_run_creates_a_session(tmp_path: Path) -> None:
 
 def test_files_follow_capture_order_even_when_clock_moves_backwards(tmp_path: Path) -> None:
     timestamps = ["20261230T120000Z", "20261230T120002.000000Z", "20261230T120001.000000Z", "20261230T120003Z"]
+    synchronized = response(RGB565, PIXELS[::-1])
+    synchronized.headers["X-Captured-At-Ms"] = "1798632000007"
     with (
         patch("scripts.collect_images.utc_timestamp", side_effect=timestamps),
         patch("scripts.collect_images.HTTPConnection", autospec=True) as connection,
@@ -120,17 +122,33 @@ def test_files_follow_capture_order_even_when_clock_moves_backwards(tmp_path: Pa
             json_response(CAMERA),
             json_response({"on": True}),
             response(RGB565, PIXELS),
-            response(RGB565, PIXELS[::-1]),
+            synchronized,
         ]
         main([str(tmp_path), "--count", "2"])
     folder = tmp_path / timestamps[0]
     metadata = json.loads((folder / "session.json").read_text())
     first, second = [f"{timestamp}_2x1_rgb565_big-endian.raw" for timestamp in timestamps[1:3]]
     assert metadata["files"] == [
-        {"filename": first, "sha256": hashlib.sha256(PIXELS).hexdigest()},
-        {"filename": second, "sha256": hashlib.sha256(PIXELS[::-1]).hexdigest()},
+        {"filename": first, "sha256": hashlib.sha256(PIXELS).hexdigest(), "captured_at_utc": None},
+        {
+            "filename": second,
+            "sha256": hashlib.sha256(PIXELS[::-1]).hexdigest(),
+            "captured_at_utc": "2026-12-30T12:00:00.007Z",
+        },
     ]
     assert {p.name for p in folder.iterdir()} == {"session.json", first, second}
+
+
+@pytest.mark.parametrize("values", [[""], ["invalid"], ["1704067200"], ["-704067200000"], ["1704067200000"] * 2])
+def test_invalid_capture_time_writes_nothing(tmp_path: Path, values: list[str]) -> None:
+    camera = Mock(spec=HTTPConnection)
+    frame = response(RGB565, PIXELS)
+    for value in values:
+        frame.headers["X-Captured-At-Ms"] = value
+    camera.getresponse.return_value = frame
+    with pytest.raises(ValueError, match="X-Captured-At-Ms"):
+        capture_frame(camera, tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
 def test_recording_checkpoints_file_list(tmp_path: Path) -> None:
@@ -170,6 +188,10 @@ def test_capture_session_from_qemu(tmp_path: Path) -> None:
         data = (folder / entry["filename"]).read_bytes()
         assert len(data) == 160 * 120 * 2
         assert entry["sha256"] == hashlib.sha256(data).hexdigest()
+        timestamp = entry["captured_at_utc"]
+        if timestamp is not None:
+            assert len(timestamp) == 24
+            datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 @pytest.mark.parametrize(("status", "body"), [(404, b""), (200, b'{"device_id": " "}'), (200, b"[]")])
@@ -227,7 +249,9 @@ def test_changed_layout_preserves_only_matching_frames(tmp_path: Path) -> None:
     assert metadata["frames_saved"] == 1
     (frame,) = tmp_path.glob("*/*.raw")
     assert frame.read_bytes() == PIXELS
-    assert metadata["files"] == [{"filename": frame.name, "sha256": hashlib.sha256(PIXELS).hexdigest()}]
+    assert metadata["files"] == [
+        {"filename": frame.name, "sha256": hashlib.sha256(PIXELS).hexdigest(), "captured_at_utc": None}
+    ]
 
 
 @pytest.mark.parametrize("body", [b"", b'{"on":"false"}', b'{"on":1}', b'{"on":true}' + b" " * 512])
@@ -275,7 +299,9 @@ def test_interruption_preserves_frames_and_records_reason(tmp_path: Path, stoppe
     assert metadata["ended_at_utc"] >= metadata["session_id"]
     (frame,) = folder.glob("*.raw")
     assert frame.read_bytes() == PIXELS
-    assert metadata["files"] == [{"filename": frame.name, "sha256": hashlib.sha256(PIXELS).hexdigest()}]
+    assert metadata["files"] == [
+        {"filename": frame.name, "sha256": hashlib.sha256(PIXELS).hexdigest(), "captured_at_utc": None}
+    ]
 
 
 def test_existing_session_is_never_overwritten(tmp_path: Path) -> None:

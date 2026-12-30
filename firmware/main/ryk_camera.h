@@ -25,11 +25,14 @@ namespace Ryk
 
     // Keep the image and its camera alive while using this view.
     std::span<const std::uint8_t> GetData() const;
+    std::int64_t GetCaptureTimeUs() const { return CaptureTimeUs; }
 
   private:
     friend class CameraOV7670;
-    explicit CapturedImage(void* frame) : Frame(frame) {}
-    explicit CapturedImage(std::span<const std::uint8_t> data) : BorrowedData(data) {}
+    CapturedImage(void* frame, std::int64_t captureTimeUs)
+      : Frame(frame), CaptureTimeUs(captureTimeUs) {}
+    CapturedImage(std::span<const std::uint8_t> data, std::int64_t captureTimeUs)
+      : BorrowedData(data), CaptureTimeUs(captureTimeUs) {}
 
     struct ReturnFrame
     {
@@ -38,6 +41,7 @@ namespace Ryk
 
     std::unique_ptr<void, ReturnFrame> Frame;
     std::span<const std::uint8_t> BorrowedData;
+    std::int64_t CaptureTimeUs = 0;
   };
 
   class CameraOV7670

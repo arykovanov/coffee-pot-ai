@@ -9,9 +9,9 @@
 #include <esp_check.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
-#include <esp_timer.h>
 #include <nvs_flash.h>
 
+#include <cinttypes>
 #include <cstdio>
 #include <iterator>
 
@@ -81,6 +81,14 @@ static esp_err_t GetCameraFrame(Ryk::Request& req)
       "image/x.rgb565; width=%zu; height=%zu; byte-order=%s", camera.Width, camera.Height, camera.ByteOrder);
   if (length < 0 || static_cast<size_t>(length) >= sizeof(contentType))
     return req.SendError(HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid camera metadata");
+
+  char timestamp[21];
+  if (const auto capturedAt = Ryk::ToUnixMilliseconds(image.GetCaptureTimeUs()))
+  {
+    std::snprintf(timestamp, sizeof(timestamp), "%" PRId64, *capturedAt);
+    if (req.SetHeader("X-Captured-At-Ms", timestamp) != ESP_OK)
+      return req.SendError(HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to set capture time");
+  }
 
   ESP_LOGI(TAG, "Send image to HTTP client");
   return req.SendBinary(contentType, data.data(), data.size());

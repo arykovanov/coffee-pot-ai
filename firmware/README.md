@@ -30,6 +30,19 @@ demonstration provisioning parameters in `main/ryk_network.cpp`. Read the
 assigned DHCP address from the serial log. `GET /device/info` reports the
 board's factory MAC address as `device_id`. QEMU uses `qemu-esp32s3`.
 
+## Capture time
+
+After the board obtains an IP address, ESP-IDF starts SNTP with `pool.ntp.org`
+and resynchronizes hourly. QEMU uses the host at `10.0.2.2` on UDP port 123
+so offline tests can use a local NTP server. Capture and HTTP requests can
+proceed while the clock synchronizes.
+
+The driver timestamps the start of each frame in microseconds since boot.
+The firmware subtracts the frame's age from the synchronized UTC clock and
+sends Unix milliseconds in `X-Captured-At-Ms`. Frames captured before the
+first synchronization omit the header, including frames still queued at
+the time of synchronization.
+
 ## Run in QEMU
 
 With ESP-IDF active and Espressif's Xtensa QEMU already installed:

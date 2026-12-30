@@ -5,13 +5,58 @@
 #include <esp_err.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
+#include <esp_netif_sntp.h>
+#include <esp_timer.h>
 #include <esp_eth.h>
 
 #include <mdns.h>
 #include <network_provisioning/scheme_ble.h>
 #include <network_provisioning/manager.h>
 
+#include <atomic>
+#include <sys/time.h>
+
 static const char* TAG = "Wifi";
+
+static std::atomic<std::int64_t> FirstSyncUs{-1};
+
+static void OnTimeSync(timeval*)
+{
+  std::int64_t unset = -1;
+  FirstSyncUs.compare_exchange_strong(unset, esp_timer_get_time());
+  ESP_LOGI(TAG, "Clock synchronized via SNTP");
+}
+
+static esp_err_t StartSntp()
+{
+  // IP events run serially on the default event loop, including reconnects.
+  static bool initialized = false;
+  if (initialized)
+    return esp_netif_sntp_start();
+
+  const char* server = IsInQemu() ? "10.0.2.2" : "pool.ntp.org";
+  esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(server);
+  config.wait_for_sync = false;
+  config.sync_cb = OnTimeSync;
+  const esp_err_t err = esp_netif_sntp_init(&config);
+  initialized = err == ESP_OK;
+  return err;
+}
+
+std::optional<std::int64_t> Ryk::ToUnixMilliseconds(std::int64_t uptimeUs)
+{
+  const auto firstSyncUs = FirstSyncUs.load();
+  if (firstSyncUs < 0 || uptimeUs < firstSyncUs)
+    return std::nullopt;
+
+  timeval now{};
+  if (gettimeofday(&now, nullptr) != 0)
+    return std::nullopt;
+
+  // The camera may have queued the frame well before the HTTP request.
+  const auto ageUs = esp_timer_get_time() - uptimeUs;
+  return (now.tv_sec * 1'000'000LL + now.tv_usec - ageUs) / 1000;
+}
 
 esp_err_t InitializeMdns(const char* hostname)
 {
@@ -41,6 +86,9 @@ static void OnEvent(void* arg, esp_event_base_t base, int32_t id, void* data)
   {
     const auto* event = static_cast<const ip_event_got_ip_t*>(data);
     ESP_LOGI(TAG, "IP Address: " IPSTR, IP2STR(&event->ip_info.ip));
+    err = StartSntp();
+    if (err != ESP_OK)
+      ESP_LOGW(TAG, "Failed to start SNTP: %s", esp_err_to_name(err));
   }
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START)
   {

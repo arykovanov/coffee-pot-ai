@@ -1,5 +1,7 @@
 #include "ryk_camera.h"
 
+#include <esp_timer.h>
+
 #include <iterator>
 #include <new>
 
@@ -33,6 +35,6 @@ namespace Ryk
 
   CapturedImage CameraOV7670::GetQemuImage() const
   {
-    return CapturedImage({QemuFrame.get(), FrameBytes});
+    return CapturedImage({QemuFrame.get(), FrameBytes}, esp_timer_get_time());
   }
 }

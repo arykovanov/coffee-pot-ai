@@ -86,15 +86,22 @@ If the device ID or LED state is unavailable, the collector warns and records
 `null` for that field.
 
 The `files` array in `session.json` lists the saved frames in capture order.
-Each entry pairs a filename relative to the session folder with the SHA-256
-digest of the original raw bytes. Here is one entry from a QEMU capture.
+Each entry contains a relative filename, the SHA-256 digest of the raw bytes
+and a single UTC capture timestamp with millisecond precision.
 
 ```json
 {
   "filename": "20261230T065341.407465Z_160x120_rgb565_big-endian.raw",
-  "sha256": "564561a062e6b530f66868885826464fff8d80b655dbd28de8f6aff854a8f383"
+  "sha256": "564561a062e6b530f66868885826464fff8d80b655dbd28de8f6aff854a8f383",
+  "captured_at_utc": "2026-12-30T06:53:41.283Z"
 }
 ```
+
+The ESP32-S3 synchronizes its clock over SNTP in the background. For frames
+captured after the first synchronization, `GET /camera/frame` sends the camera's
+capture start time in the `X-Captured-At-Ms` header as Unix milliseconds.
+Recording continues without the header, including on older firmware. In that
+case `captured_at_utc` is `null`.
 
 The script requests one frame at a time from `GET /camera/frame`. Press Ctrl+C
 to stop or use `--count` for a fixed number of images. The collector updates

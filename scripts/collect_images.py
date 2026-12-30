@@ -9,9 +9,16 @@ from contextlib import closing
 from datetime import datetime, timezone
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
+from typing import TypedDict
 
 MAX_CONFIG_BYTES = 512
 CHECKPOINT_FRAMES = 32
+
+
+class FrameRecord(TypedDict):
+    filename: str
+    sha256: str
+    captured_at_utc: str | None
 
 
 def utc_timestamp(*, microseconds: bool = False) -> str:
@@ -102,16 +109,29 @@ def read_frame(response: HTTPResponse) -> tuple[str, bytes]:
     return f"{width}x{height}_rgb565_{order}", data
 
 
+def read_capture_time(response: HTTPResponse) -> str | None:
+    values = response.headers.get_all("X-Captured-At-Ms")
+    if not values:
+        return None
+    value = values[0]
+    if len(values) != 1 or len(value) != 13 or not value.isascii() or not value.isdecimal():
+        raise ValueError("Invalid X-Captured-At-Ms header")
+    seconds, milliseconds = divmod(int(value), 1000)
+    captured = datetime.fromtimestamp(seconds, timezone.utc)
+    return f"{captured:%Y-%m-%dT%H:%M:%S}.{milliseconds:03d}Z"
+
+
 def capture_frame(
     camera: HTTPConnection,
     folder: Path,
     *,
     expected_layout: str | None = None,
-    files: list[dict[str, str]] | None = None,
+    files: list[FrameRecord] | None = None,
 ) -> Path:
     camera.request("GET", "/camera/frame")
     with camera.getresponse() as response:
         layout, data = read_frame(response)
+        captured_at = read_capture_time(response)
     if expected_layout is not None and layout != expected_layout:
         raise ValueError(f"Frame layout {layout} disagrees with /camera/config ({expected_layout})")
 
@@ -121,14 +141,16 @@ def capture_frame(
         with output:
             output.write(data)
         if files is not None:
-            files.append({"filename": path.name, "sha256": hashlib.sha256(data).hexdigest()})
+            files.append(
+                {"filename": path.name, "sha256": hashlib.sha256(data).hexdigest(), "captured_at_utc": captured_at}
+            )
     except (OSError, KeyboardInterrupt):
         path.unlink(missing_ok=True)
         raise
     return path
 
 
-def write_metadata(folder: Path, metadata: dict[str, object], files: list[dict[str, str]]) -> None:
+def write_metadata(folder: Path, metadata: dict[str, object], files: list[FrameRecord]) -> None:
     pending = folder / "session.json.tmp"
     with pending.open("w", encoding="utf-8") as output:
         json.dump({**metadata, "frames_saved": len(files), "files": files}, output, indent=2)
@@ -146,7 +168,7 @@ def capture_session(address: str, root: Path, lighting: str | None, count: int |
         folder = root / utc_timestamp()
         folder.mkdir(parents=True)
     print(f"Session: {folder}", flush=True)
-    files: list[dict[str, str]] = []
+    files: list[FrameRecord] = []
     metadata: dict[str, object] = {
         "session_id": folder.name,
         "lighting": lighting,
